@@ -1,0 +1,45 @@
+Articoli live sul blog: 29
+Topic (rotazione, ARGOMENTI ESAURITI -> LRU): pompa di calore acqua-acqua
+Template: how-to-guide
+Brave Search: ok
+Articoli correlati (candidati link interni): 5
+  - Pompa di Calore Ibrida Non Conviene: inaspettato? come risparmiare nel 2026 con impianto a radiatori -> https://nove-c.com/blog/pompa-di-calore-ibrida-non-conviene/
+  - Aggiungere la Pompa di Calore alla Caldaia? Perché Conviene Sostituirla -> https://nove-c.com/blog/pompa-di-calore-e-caldaia/
+  - Sconto in Fattura Pompa di Calore: Cosa Paga Davvero il Cliente -> https://nove-c.com/blog/sconto-in-fattura-pompa-di-calore/
+  - Pompa di Calore in Condominio: Sostituire la Caldaia Centralizzata -> https://nove-c.com/blog/pompa-di-calore-condominio/
+  - Pompa di Calore per Piscine e Strutture Sportive -> https://nove-c.com/blog/pompa-di-calore-piscina/
+Claude: articolo generato
+Diagnostica SEO: {"wordCount":2029,"h2Count":9,"kwCount":13,"kwInFirst":true,"kwInH2":true,"kwDensity":"0.64","extLinks":2,"intLinks":4,"relatedAvailable":5,"relatedUsed":4,"slugLen":27,"maxParaWords":84,"powerWordInTitle":true,"warnings":[]}
+VERIFICA REGOLE SEO (pre-publish):
+  [OK] Titolo SEO inizia con la focus keyword
+  [OK] Titolo SEO contiene una power word (Rank Math IT)
+  [OK] Focus keyword nella meta description
+  [OK] Focus keyword nei primi 200 caratteri
+  [OK] Focus keyword in almeno un H2
+  [OK] Densita' focus keyword 0.5-2.5%
+  [OK] Lunghezza articolo >= 1500 parole
+  [OK] Almeno 4 H2
+  [OK] Slug <= 60 caratteri
+  [OK] Almeno 1 link esterno
+  [OK] Almeno 1 link interno
+  [OK] Almeno 2 link interni ad articoli correlati reali (usati 4/5)
+  [OK] Paragrafi brevi (piu' lungo: 84 parole, max 120)
+REGOLE: 13/13 ok - tutto a posto
+Brief immagine: Una villa unifamiliare con giardino verde e ampio, in una zona pianeggiante laziale o lombarda, con aria di comfort e benessere domestico: l'esterno curato dell'edificio trasmette il senso di risparmio energetico e qualità della vita, senza persone in primo piano.
+Immagine saltata (non bloccante): OpenAI immagine ha risposto 400: {
+  "error": {
+    "message": "The model 'gpt-image-1' does not exist.",
+    "type": "image_generation_user_error",
+    "param": "model",
+    "code": "invalid_value"
+  }
+}
+Articolo creato (future): id 5569, publish previsto 2026-11-24T09:00:00 UTC
+Rank Math: meta impostati
+Registro storico aggiornato: ops/articles.csv
+Rotazione: "pompa-di-calore-acqua-acqua-falda" segnato come usato.
+ARGOMENTI_ESAURITI: tutti i topic sono gia' stati pubblicati; ripubblicato il meno recente (LRU). Aggiungi nuovi topic a topics.json.
+
+Fatto. Articolo programmato (rivedi o cestina entro la mattina):
+  Admin:     https://nove-c.com/wp-admin/post.php?post=5569&action=edit
+  Anteprima: https://nove-c.com/?p=5569&preview=true
