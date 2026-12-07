@@ -1,0 +1,2 @@
+WordPress non raggiungibile da questo runner (WordPress (articoli live): errore di rete (fetch failed))
+WP_BLOCCATO: tentativo 3/4 fermato prima di generare (nessuna spesa API). Il workflow rilancia da un altro runner.
