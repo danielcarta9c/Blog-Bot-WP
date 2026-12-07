@@ -1,0 +1,31 @@
+Lettura articoli live fallita (WordPress (articoli live): risposta non-JSON (status 202): <html><head><link rel="icon" href="data:;"><meta http-equiv="refresh" content="0;/.well-known/sgcaptcha/?r=%2Fwp-json%2Fwp%2Fv2%2Fposts%3Fcategories%3D3%26per_page%3D100%26status%3Dpublish%26_fields%3): controllo doppioni saltato, link interni fissi
+Topic (rotazione, ARGOMENTI ESAURITI -> LRU): risparmio pompa di calore
+Template: numbers-first
+Brave Search: ok
+Articoli correlati: candidati insufficienti -> fallback sui 2 link interni fissi
+Claude: articolo generato
+Diagnostica SEO: {"wordCount":2049,"h2Count":8,"kwCount":20,"kwInFirst":true,"kwInH2":true,"kwDensity":"0.98","extLinks":4,"intLinks":3,"relatedAvailable":0,"relatedUsed":0,"slugLen":31,"maxParaWords":78,"powerWordInTitle":true,"warnings":[]}
+VERIFICA REGOLE SEO (pre-publish):
+  [OK] Titolo SEO inizia con la focus keyword
+  [OK] Titolo SEO contiene una power word (Rank Math IT)
+  [OK] Focus keyword nella meta description
+  [OK] Focus keyword nei primi 200 caratteri
+  [OK] Focus keyword in almeno un H2
+  [OK] Densita' focus keyword 0.5-2.5%
+  [OK] Lunghezza articolo >= 1500 parole
+  [OK] Almeno 4 H2
+  [OK] Slug <= 60 caratteri
+  [OK] Almeno 1 link esterno
+  [OK] Almeno 1 link interno
+  [OK] Paragrafi brevi (piu' lungo: 78 parole, max 120)
+REGOLE: 12/12 ok - tutto a posto
+Brief immagine: Una villa moderna immersa nel verde con grandi finestre illuminate dall'interno, in una fredda giornata invernale: l'atmosfera calda e accogliente delle stanze risalta in contrasto con il paesaggio esterno, trasmettendo comfort e risparmio energetico.
+Immagine saltata (non bloccante): OpenAI immagine ha risposto 400: {
+  "error": {
+    "message": "The model 'gpt-image-1' does not exist.",
+    "type": "image_generation_user_error",
+    "param": "model",
+    "code": "invalid_value"
+  }
+}
+ERRORE: WordPress (crea post): risposta non-JSON (status 202): <html><head><link rel="icon" href="data:;"><meta http-equiv="refresh" content="0;/.well-known/sgcaptcha/?r=%2Fwp-json%2Fwp%2Fv2%2Fposts&y=ipc:3.41.210.116:1796641155.670"></meta></head></html>
