@@ -12,6 +12,30 @@
 > vanno fatte via API/MCP** (`push_files`, `create_or_update_file`, `delete_file`),
 > non con `git push`. I tool MCP usano `repo: "n8n"` e GitHub redirige a Blog-Bot-WP.
 
+## 0. Novità dic 2026 (leggi prima del resto)
+
+- **Modello PULL**: `generate.mjs` NON scrive più su WordPress. Scrive
+  `ops/queue.json` (+ `ops/queue/img/<id>.jpg`), il workflow lo committa su
+  `main`, e il plugin **`wp-plugin/novec-blog-bot`** (installato dal PM su
+  nove-c.com) lo scarica ogni ora da raw.githubusercontent.com e crea il post
+  `future`. Garanzie nel plugin: mai publish immediato (min 2h, altrimenti
+  09:00 UTC del giorno dopo), import una volta sola per `id`, email all'admin
+  sugli errori, pagina Strumenti → Blog Bot. Motivo: SiteGround bloccava 8/8
+  tentativi. Il retry su runner nuovo (`WP_BLOCCATO`, `TENTATIVI_MAX`) è stato
+  rimosso, `WP_USER`/`WP_APP_PASSWORD` non servono più.
+- **Articoli live**: la GET pubblica si tenta una volta; se bloccata si usa
+  la cache `ops/live-posts.json` (seed ricostruito dai log, aggiornata a ogni
+  GET riuscita e a ogni articolo in coda).
+- **Niente più LRU**: a lista esaurita parte il **trend** (`scoutTrendTopic`):
+  Brave con `freshness` = ultimi 14 giorni sulle query di `topics.json` →
+  `trend`, Claude propone un topic, validato contro doppioni (stessa logica
+  A4). Solo doppioni dopo 3 tentativi → run fallito (issue), nessun articolo.
+- **Immagini**: modello scelto a runtime da `/v1/models` (o variabile
+  `OPENAI_IMAGE_MODEL`); `gpt-image-1` è stato spento il 23/10/2026.
+- **Cron**: domenica 17:00 UTC (prima lunedì 02:00), così il WP-Cron del sito
+  ha la notte per importare. Uscita invariata: lunedì 09:00 UTC.
+- Le sezioni sotto su retry anti-bot, REST, `createDraft` ecc. sono storia.
+
 ## 1. Stato attuale (dove siamo)
 
 - **Release 1 in produzione + MVP4/B1 + publish programmato.** Il flusso n8n è

@@ -7,6 +7,19 @@
     "'slug' e' la CHIAVE della rotazione tracciata (stato in ops/rotation-state.json): NON rinominarlo su un topic gia' pubblicato o si perde la traccia (verrebbe ripubblicato). Aggiungere/riordinare topic e' invece sicuro.",
     "TAGLIO EDITORIALE: il blog SUPPORTA LA VENDITA di Nove C, non e' divulgazione neutra. L'angle deve puntare su leve concrete (risparmio in euro, valore dell'immobile, urgenza di normativa/incentivi) e portare il lettore al contatto, restando tecnicamente corretto: niente allarmismo gratuito ne' promesse false."
   ],
+  "trend": {
+    "_leggimi": "Quando i 'topics' qui sotto sono finiti, il bot NON ripubblica gli argomenti vecchi (creava doppioni): cerca le notizie degli ultimi 'giorni' con queste 'query' e Claude propone un argomento nuovo, agganciato all'attualita'. Puoi cambiare le query (temi da monitorare) e i giorni. I 'topics' in lista hanno sempre la precedenza: aggiungine uno per decidere tu l'argomento di una settimana.",
+    "giorni": 14,
+    "query": [
+      "conto termico 3.0 novita",
+      "pompa di calore incentivi",
+      "bonus casa efficienza energetica",
+      "fotovoltaico incentivi famiglie",
+      "comunita energetiche rinnovabili GSE",
+      "bollette gas luce riscaldamento",
+      "direttiva case green Italia"
+    ]
+  },
   "topics": [
     {
       "slug": "autoconsumo-collettivo-condominio-fotovoltaico",

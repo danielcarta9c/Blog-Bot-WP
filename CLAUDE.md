@@ -52,7 +52,10 @@ topic. Dettagli in `ROADMAP.md` / `HANDOFF.md`.
 - **Segreti**: GitHub Secrets (mai nel codice). Vedi `PROJECT_STATE.md`
   → Ambienti live per la lista (riferimenti, non valori).
 - **Integrazioni esterne**: Brave Search API, Anthropic API
-  (`claude-sonnet-4-6`), OpenAI (immagini), WordPress REST + Rank Math (Basic Auth).
+  (`claude-sonnet-4-6`), OpenAI (immagini). **WordPress in modalità PULL**
+  (dic 2026): il bot NON chiama WP; mette l'articolo in `ops/queue.json` e il
+  plugin `wp-plugin/novec-blog-bot` sul sito lo importa ogni ora (l'anti-bot
+  SiteGround blocca i runner GitHub).
 
 ## Profilo del PM (Daniel) — calibrazione autonomia
 

@@ -12,9 +12,9 @@
 | Scheduler | GitHub Actions | GitHub | `main` (cron) | repo pubblico | GitHub Secrets repo | cron settimanale + run manuale; Actions illimitate |
 | AI | API Anthropic | Anthropic | — | Claude Pro Max / API | `ANTHROPIC_API_KEY` (Secret) | modello `claude-sonnet-4-6` |
 | Ricerca | Brave Search API | Brave | — | — | `BRAVE_API_KEY` (Secret) | header `X-Subscription-Token` |
-| CMS | nove-c.com (WP REST + Rank Math) | WordPress | produzione | — | `WP_USER` + `WP_APP_PASSWORD` (Secret) | publish PROGRAMMATO (status future, cat. 3). ⚠️ hosting SiteGround: l'anti-bot (sgcaptcha) blocca a caso alcuni IP dei runner GitHub (~2 su 5) → retry automatico su runner nuovo (fino a 4 tentativi) |
+| CMS | nove-c.com (WP + plugin "Nove C Blog Bot" + Rank Math) | WordPress | produzione | — | nessuno (il bot non accede piu' a WP) | publish PROGRAMMATO (status future, cat. 3). Modello PULL: il plugin scarica ogni ora `ops/queue.json` da GitHub e crea il post. Motivo: l'anti-bot SiteGround blocca i runner GitHub (8/8 a fine nov 2026) |
 | Repo | github.com/danielcarta9c/**Blog-Bot-WP** | GitHub | `main` | pubblico | — | rinominato da `n8n`. ⚠️ il git proxy di sessione resta agganciato al vecchio nome: scritture via API GitHub (MCP), non `git push` |
-| Immagini | API OpenAI | OpenAI | — | OpenAI Platform | `OPENAI_API_KEY` (Secret) | `gpt-image-1`, quality medium; immagine in evidenza |
+| Immagini | API OpenAI | OpenAI | — | OpenAI Platform | `OPENAI_API_KEY` (Secret), `OPENAI_IMAGE_MODEL` (Variable, facoltativa) | modello scelto a runtime (GPT Image piu' recente attivo); gpt-image-1 spento da OpenAI il 23/10/2026 |
 | ~~n8n~~ | ~~cloud n8n~~ | ~~n8n (a pagamento)~~ | — | **DISMESSO** | — | flusso staccato; canone da disdire/disdetto |
 
 > **Stato: Release 1 + MVP4/B1 + publish programmato + rotazione tracciata +
@@ -23,6 +23,13 @@
 > live. n8n staccato. `n8nesistente` = riferimento storico.
 
 ## Now (max 3)
+
+- [ ] **Pacchetto dic 2026 (PR aperta)**: modello PULL con plugin WP (fine
+      del blocco anti-bot), immagini ripristinate (modello auto), stop ai
+      doppioni LRU, argomenti dalle notizie degli ultimi 14 giorni a lista
+      finita, cron spostato a domenica sera. Da fare dal PM: installare il
+      plugin (`wp-plugin/novec-blog-bot.zip`, vedi RUNBOOK §0). Validazione:
+      primo run domenica → post programmato per lunedi in WP.
 
 - [x] **In produzione e validati live**: Release 1 (n8n staccato) + MVP4/B1 +
       publish PROGRAMMATO + URL corta + **rotazione tracciata** + **polish SEO**
@@ -58,6 +65,12 @@
 4. **Bug/feature dal rodaggio**: raccogliere quanto emerge dall'uso reale.
 
 ## Done log
+
+- **Diagnosi dic 2026** (base del pacchetto sopra): 30/11 e 7/12 nessun
+  articolo (8/8 tentativi bloccati da SiteGround, l'ultimo ha speso API e poi
+  fallito sul POST); immagini di riserva dal 26/10 (gpt-image-1 spento);
+  lista topic esaurita dal 2/11 → 4 ripubblicazioni LRU = doppioni (piscine
+  x3, condominio, sconto in fattura, acqua-acqua). Issue #30-34, #36-38.
 
 - **Retry anti-bot SiteGround** (2026-10-06): 2 articoli saltati (28/9 e 5/10,
   issue #33/#34) e 3 ad agosto. Causa misurata: l'sgcaptcha blocca per **IP del

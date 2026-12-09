@@ -1,28 +1,26 @@
 name: NoveC SEO Blog
 
-# Genera un articolo SEO con publish PROGRAMMATO su WordPress (status: future,
-# online da solo a meta' mattina con finestra di veto). Mai publish immediato.
+# Prepara un articolo SEO e lo mette in CODA (ops/queue.json + immagine in
+# ops/queue/img/). NON scrive piu' su WordPress: l'anti-bot di SiteGround
+# blocca i server di GitHub. E' il plugin "Nove C Blog Bot" sul sito che,
+# ogni ora, scarica la coda e crea il post PROGRAMMATO (mai publish immediato,
+# almeno 2 ore di finestra di veto). Plugin: wp-plugin/novec-blog-bot.
 #
 # Lancio (pattern §35 del Playbook Nove C):
-#   - schedule cron: lunedì 02:00 UTC (~03-04 ora IT), notte dom->lun;
-#     l'articolo e' pronto per la revisione del lunedì mattina.
-#   - workflow_dispatch: run manuale dal tab Actions. Lo usa anche il retry
-#     anti-bot: se WP blocca il runner, il run si rilancia da solo (vedi sotto).
+#   - schedule cron: domenica 17:00 UTC (~18 ora IT). L'articolo esce lunedì
+#     alle 09:00 UTC: il sito ha tutta la notte per importarlo (il controllo
+#     orario di WordPress parte con le visite) e Daniel lo trova già lì.
+#   - workflow_dispatch: run manuale dal tab Actions.
 #   - push su ops/run.trigger: l'agente lancia il workflow committando/
 #     bumpando quel file, senza bisogno del permesso di dispatch.
 #
 # Osservabilità (§35 auto-commit log): l'output del run viene scritto in
-# ops/out/<timestamp>.log e ricommittato su main (con [skip ci]), così
-# l'esito è leggibile via `git pull` senza copia-incolla umano.
+# ops/out/<timestamp>.log e ricommittato su main (con [skip ci]) insieme a
+# coda, stato rotazione, registro e cache degli articoli live.
 on:
   schedule:
-    - cron: "0 2 * * 1"
+    - cron: "0 17 * * 0"
   workflow_dispatch:
-    inputs:
-      tentativo:
-        description: "Uso interno (retry anti-bot): lascia 1"
-        required: false
-        default: "1"
   push:
     # SOLO main: senza questo filtro qualunque push di un BRANCH che tocca i
     # path sotto (anche nel diff di un force-push) faceva partire un run di
@@ -33,12 +31,10 @@ on:
       - "ops/run.trigger"
       - "next.json"
 
-# contents: ricommit del log su main. issues: apre una issue su fallimento (A2).
-# actions: il run si rilancia da solo se l'anti-bot SiteGround blocca il runner.
+# contents: ricommit di log e coda su main. issues: issue su fallimento (A2).
 permissions:
   contents: write
   issues: write
-  actions: write
 
 # Un solo run alla volta: evita code/stallo sul free tier (§35).
 concurrency:
@@ -48,13 +44,6 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    # Retry anti-bot: l'sgcaptcha di SiteGround blocca alcuni IP dei runner
-    # GitHub (~2 su 5, misurato 2026-10-06) gia' alla prima richiesta. Ogni run
-    # nuovo = macchina nuova = IP nuovo, quindi rilanciare funziona.
-    # TENTATIVO arriva dall'input del rilancio (cron/push/manuale = 1).
-    env:
-      TENTATIVO: ${{ inputs.tentativo || '1' }}
-      TENTATIVI_MAX: "4"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +52,7 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Genera articolo e crea bozza WP
+      - name: Genera articolo e mettilo in coda per WordPress
         run: |
           mkdir -p ops/out
           OUT="ops/out/$(date -u +%Y%m%dT%H%M%SZ).log"
@@ -73,35 +62,10 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
-          WP_USER: ${{ secrets.WP_USER }}
-          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-
-      # Notifica "argomenti esauriti": se lo script segnala ARGOMENTI_ESAURITI
-      # (tutti i topic di topics.json gia' pubblicati -> ripubblicato il meno
-      # recente via LRU), apre una issue per ricordare di aggiungere nuovi topic.
-      # Analogo ad A2 ma su marker invece che su failure. Dedup: non riapre se
-      # esiste gia' una issue aperta con lo stesso titolo.
-      - name: Apri issue su argomenti esauriti
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if grep -q "ARGOMENTI_ESAURITI" "$OUT" 2>/dev/null; then
-            TITLE="SEO blog: argomenti esauriti, aggiungi nuovi topic"
-            if gh issue list --state open --search "$TITLE in:title" | grep -q .; then
-              echo "issue esaurimento gia' aperta: skip"; exit 0
-            fi
-            RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            {
-              echo "Tutti gli argomenti in \`topics.json\` sono gia' stati pubblicati almeno una volta. Questa settimana e' stato ripubblicato il meno recente (LRU)."
-              echo ""
-              echo "Aggiungi nuovi topic a \`topics.json\` per riprendere la rotazione normale."
-              echo ""
-              echo "- Run: $RUN_URL"
-            } > /tmp/esauriti_body.md
-            gh issue create --title "$TITLE" --body-file /tmp/esauriti_body.md
-          fi
+          # Facoltativa (Settings -> Variables): forza il modello immagini.
+          # Vuota = il bot sceglie il GPT Image piu' recente attivo.
+          OPENAI_IMAGE_MODEL: ${{ vars.OPENAI_IMAGE_MODEL }}
 
       # Auto-commit del log su main, anche se il run sopra è fallito.
       # Step eseguito da root (mai working-directory: §35 gotcha sul path doppio).
@@ -110,7 +74,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add ops/out/ next.json ops/rotation-state.json ops/articles.csv
+          git add -A -- ops next.json
           git commit -m "log run $(date -u +%Y%m%dT%H%M%SZ) [skip ci]" || { echo "niente da committare"; exit 0; }
           for i in 1 2 3; do
             if git pull --rebase --autostash origin main && git push origin HEAD:main; then
@@ -119,23 +83,6 @@ jobs:
             echo "push respinto, retry $i"; sleep $((2 ** i))
           done
           echo "push del log fallito dopo 3 tentativi"; exit 1
-
-      # Retry anti-bot: se lo script ha segnalato WP_BLOCCATO (WordPress non
-      # raggiungibile da QUESTO runner, fermato prima di spendere su Claude/
-      # OpenAI), rilancia il workflow: il nuovo run gira su un'altra macchina.
-      # Pausa di 5 minuti per non martellare il sito. Il nuovo run parte quando
-      # questo finisce (concurrency). Solo workflow_dispatch puo' rilanciarsi
-      # col GITHUB_TOKEN. All'ultimo tentativo lo script non emette il marker.
-      - name: Rilancia da un altro runner se WordPress ha bloccato
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          grep -q "WP_BLOCCATO" "$OUT" 2>/dev/null || exit 0
-          NEXT=$((TENTATIVO + 1))
-          echo "WordPress ha bloccato questo runner: tentativo $NEXT/$TENTATIVI_MAX tra 5 minuti." | tee -a "$GITHUB_STEP_SUMMARY"
-          sleep 300
-          gh workflow run seo-blog.yml --repo "${{ github.repository }}" --ref main -f tentativo="$NEXT"
 
       # A2 (MVP3): se il run fallisce, apri una issue cosi' Daniel viene
       # notificato da GitHub (niente email). Si attiva solo on failure.
@@ -146,7 +93,7 @@ jobs:
         run: |
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           {
-            echo "Il run automatico del blog SEO **è fallito**. La bozza di questa settimana potrebbe non essere stata creata."
+            echo "Il run automatico del blog SEO **è fallito**: questa settimana nessun articolo è stato messo in coda per WordPress."
             echo ""
             echo "- Run: $RUN_URL"
             echo ""

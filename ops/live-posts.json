@@ -1,0 +1,163 @@
+{
+  "_leggimi": "Ultima lista nota degli articoli del blog (per anti-doppioni e link interni). Gestita dallo script: si aggiorna quando il sito risponde e a ogni articolo messo in coda. Non serve toccarla.",
+  "aggiornato": "2026-12-09",
+  "fonte": "ricostruita dai log dei run",
+  "posts": [
+    {
+      "title": "Pompa di Calore Acqua-Acqua con Acqua di Falda: Quando Conviene",
+      "link": "https://nove-c.com/blog/pompa-di-calore-acqua-acqua/",
+      "slug": "pompa-di-calore-acqua-acqua",
+      "date": "2026-11-24T09:00:00"
+    },
+    {
+      "title": "Sconto in Fattura Pompa di Calore: Cosa Paga Davvero il Cliente",
+      "link": "https://nove-c.com/blog/sconto-in-fattura-pompa-di-calore/",
+      "slug": "sconto-in-fattura-pompa-di-calore",
+      "date": "2026-11-17T09:00:00"
+    },
+    {
+      "title": "Pompa di Calore in Condominio: Sostituire la Caldaia Centralizzata",
+      "link": "https://nove-c.com/blog/pompa-di-calore-condominio/",
+      "slug": "pompa-di-calore-condominio",
+      "date": "2026-11-10T09:00:00"
+    },
+    {
+      "title": "Pompa di Calore per Piscine e Strutture Sportive",
+      "link": "https://nove-c.com/blog/pompa-di-calore-piscina/",
+      "slug": "pompa-di-calore-piscina",
+      "date": "2026-11-03T09:00:00"
+    },
+    {
+      "title": "Conto Termico 3.0 e Sostituzione del Generatore: Guida Essenziale",
+      "link": "https://nove-c.com/blog/sostituzione-generatore-di-calore-conto-termico/",
+      "slug": "sostituzione-generatore-di-calore-conto-termico",
+      "date": "2026-10-27T09:00:00"
+    },
+    {
+      "title": "Aggiungere la Pompa di Calore alla Caldaia? Perché Conviene Sostituirla",
+      "link": "https://nove-c.com/blog/pompa-di-calore-e-caldaia/",
+      "slug": "pompa-di-calore-e-caldaia",
+      "date": "2026-10-20T09:00:00"
+    },
+    {
+      "title": "Colonnina di Ricarica in Condominio: Come Installarla Davvero",
+      "link": "https://nove-c.com/blog/colonnina-condominio-installazione-posto-auto/",
+      "slug": "colonnina-condominio-installazione-posto-auto",
+      "date": "2026-10-13T09:00:00"
+    },
+    {
+      "title": "Fotovoltaico e Colonnina di Ricarica: l’Impianto che Alimenta Casa e Auto",
+      "link": "https://nove-c.com/blog/fotovoltaico-e-colonnina-ricarica-auto-elettrica/",
+      "slug": "fotovoltaico-e-colonnina-ricarica-auto-elettrica",
+      "date": "2026-10-07T09:00:00"
+    },
+    {
+      "title": "Batteria di Accumulo per il Fotovoltaico: Conviene Aggiungerla",
+      "link": "https://nove-c.com/blog/bonus-accumulo-fotovoltaico-batteria/",
+      "slug": "bonus-accumulo-fotovoltaico-batteria",
+      "date": "2026-09-22T09:00:00"
+    },
+    {
+      "title": "Quanto Aumenta il Valore della Casa dopo la Riqualificazione Energetica",
+      "link": "https://nove-c.com/blog/valore-immobiliare-casa-riqualificazione-energetica/",
+      "slug": "valore-immobiliare-casa-riqualificazione-energetica",
+      "date": "2026-09-15T09:00:00"
+    },
+    {
+      "title": "Mutuo Green: Come Abbassare la Rata Riqualificando Casa",
+      "link": "https://nove-c.com/blog/mutuo-green-abbassare-rata-riqualificando-casa/",
+      "slug": "mutuo-green-abbassare-rata-riqualificando-casa",
+      "date": "2026-09-08T09:00:00"
+    },
+    {
+      "title": "Direttiva Case Green: Cosa Rischia il Tuo Appartamento e Come Muoverti",
+      "link": "https://nove-c.com/blog/direttiva-case-green-rischio-immobile/",
+      "slug": "direttiva-case-green-rischio-immobile",
+      "date": "2026-09-01T09:00:00"
+    },
+    {
+      "title": "La Pompa di Calore che Raffresca Casa d’Estate: Come Funziona",
+      "link": "https://nove-c.com/blog/pompa-di-calore-raffrescamento/",
+      "slug": "pompa-di-calore-raffrescamento",
+      "date": "2026-08-04T09:00:00"
+    },
+    {
+      "title": "Pompa di Calore: Tutte le Obiezioni Smantellate, Guida Essenziale",
+      "link": "https://nove-c.com/blog/obiezioni-pompa-di-calore-guida-essenziale/",
+      "slug": "obiezioni-pompa-di-calore-guida-essenziale",
+      "date": "2026-07-28T09:00:00"
+    },
+    {
+      "title": "Autoconsumo Collettivo in Condominio: la Guida Essenziale",
+      "link": "https://nove-c.com/blog/autoconsumo-collettivo-condominio/",
+      "slug": "autoconsumo-collettivo-condominio",
+      "date": "2026-07-21T09:00:00"
+    },
+    {
+      "title": "ESCo Pompa di Calore: Guida Definitiva al Conto Termico 3.0 senza Rischi",
+      "link": "https://nove-c.com/blog/esco-pompa-di-calore-conto-termico/",
+      "slug": "esco-pompa-di-calore-conto-termico",
+      "date": "2026-07-03T09:00:00"
+    },
+    {
+      "title": "Pompa di Calore Acqua-Acqua Falda: Guida indispensabile per Conto Termico 3.0",
+      "link": "https://nove-c.com/blog/pompa-di-calore-acqua-acqua-falda-guida-2026/",
+      "slug": "pompa-di-calore-acqua-acqua-falda-guida-2026",
+      "date": ""
+    },
+    {
+      "title": "Quanto si Risparmia con la Pompa di Calore: Guida Completa per Villa 2026",
+      "link": "https://nove-c.com/blog/quanto-si-risparmia-con-la-pompa-di-calore-villa/",
+      "slug": "quanto-si-risparmia-con-la-pompa-di-calore-villa",
+      "date": ""
+    },
+    {
+      "title": "pompa di calore condominio centrale termica interrata: Guida Completa alle Due Soluzioni 2026",
+      "link": "https://nove-c.com/blog/pompa-di-calore-condominio-centrale-termica-interrata/",
+      "slug": "pompa-di-calore-condominio-centrale-termica-interrata",
+      "date": ""
+    },
+    {
+      "title": "Elettrificazione dei Carichi con Pompa di Calore: Guida indispensabile Anche Senza Fotovoltaico",
+      "link": "https://nove-c.com/blog/elettrificazione-dei-carichi-pompa-di-calore/",
+      "slug": "elettrificazione-dei-carichi-pompa-di-calore",
+      "date": ""
+    },
+    {
+      "title": "Pompa di Calore Condominio Caldaia Centralizzata: Guida Completa 2026 con Conto Termico 3.0",
+      "link": "https://nove-c.com/blog/pompa-di-calore-condominio-caldaia-centralizzata-5/",
+      "slug": "pompa-di-calore-condominio-caldaia-centralizzata-5",
+      "date": ""
+    },
+    {
+      "title": "Pompa di Calore Piscina: Guida Definitiva per Circoli e Strutture Sportive 2026",
+      "link": "https://nove-c.com/blog/pompa-di-calore-piscina-strutture-sportive-2026/",
+      "slug": "pompa-di-calore-piscina-strutture-sportive-2026",
+      "date": ""
+    },
+    {
+      "title": "Pompa di Calore in Villa: Guida Definitiva al Conto Termico 3.0 2026",
+      "link": "https://nove-c.com/blog/pompa-di-calore-in-villa-conto-termico-3-0/",
+      "slug": "pompa-di-calore-in-villa-conto-termico-3-0",
+      "date": ""
+    },
+    {
+      "title": "Pompa di Calore Ibrida Non Conviene: inaspettato? come risparmiare nel 2026 con impianto a radiatori",
+      "link": "https://nove-c.com/blog/pompa-di-calore-ibrida-non-conviene/",
+      "slug": "pompa-di-calore-ibrida-non-conviene",
+      "date": ""
+    },
+    {
+      "title": "Pompa di Calore Condominio Centrale Termica Interrata: Guida Completa alle Due Soluzioni principali",
+      "link": "https://nove-c.com/blog/pompa-di-calore-in-centrale-termica-interrata/",
+      "slug": "pompa-di-calore-in-centrale-termica-interrata",
+      "date": ""
+    },
+    {
+      "title": "Conto Termico 3.0 e Pompe di Calore: Incentivi GSE 2026 per Privati, Condomini e Aziende",
+      "link": "https://nove-c.com/blog/conto-termico-3-0-pompe-di-calore/",
+      "slug": "conto-termico-3-0-pompe-di-calore",
+      "date": ""
+    }
+  ]
+}

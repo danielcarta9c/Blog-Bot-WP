@@ -1,28 +1,34 @@
 // generate.mjs — NoveC SEO Blog
 //
 // Replica in un singolo script Node del workflow n8n "NoveC SEO Blog - v2"
-// (vedi `n8nesistente`). Gira da GitHub Actions una volta a settimana e crea
-// un articolo con publish PROGRAMMATO (status: future) su WordPress: va online
-// da solo a meta' mattina, con finestra di veto per Daniel. Mai publish immediato.
+// (vedi `n8nesistente`). Gira da GitHub Actions una volta a settimana e
+// prepara un articolo da pubblicare PROGRAMMATO su WordPress (status: future,
+// online da solo a meta' mattina, con finestra di veto per Daniel).
 //
 // MVP1:   7 nodi n8n replicati, MENO la notifica email (-> MVP2).
 // MVP1.1: lista argomenti editabile in topics.json (C1) + override one-off
 //         in next.json, consumato e svuotato dopo il run (C2).
 // MVP3:   output strutturato (tool use) + garanzie SEO titolo/meta + retry HTTP.
-// MVP4/B1: immagine in evidenza generata (OpenAI) + upload su WP con alt text.
-// MVP4/B2: link interni REALI: articoli WP pubblicati e pertinenti al topic
+// MVP4/B1: immagine in evidenza generata (OpenAI) con alt = focus keyword.
+// MVP4/B2: link interni REALI: articoli pubblicati e pertinenti al topic
 //          proposti a Claude al posto dei 2 link fissi (fallback sui fissi).
-// A4:      anti-doppioni: un topic gia' online (anche se la rotazione non lo
-//          sa, es. pubblicato via override) viene saltato e segnato in rotazione.
-// D1:      registro storico: una riga per articolo in ops/articles.csv
-//          (committato dal workflow) + riepilogo nel summary della Action.
+// A4:      anti-doppioni: un topic gia' online viene saltato e segnato in rotazione.
+// D1:      registro storico: una riga per articolo in ops/articles.csv.
+// PULL (dic 2026): lo script NON scrive piu' su WordPress. L'anti-bot di
+//          SiteGround blocca i server di GitHub (8 tentativi su 8 a fine
+//          novembre), quindi l'articolo va in ops/queue.json (+ immagine in
+//          ops/queue/img/) e il plugin "Nove C Blog Bot" sul sito lo scarica
+//          ogni ora e crea il post programmato (wp-plugin/novec-blog-bot).
+// TREND:   lista esaurita -> niente piu' ripubblicazioni (LRU = doppioni):
+//          l'argomento lo propone Claude dalle notizie degli ultimi 14 giorni.
 // Stack: solo `fetch` nativo (Node 20+), nessuna dipendenza npm.
 //
 // Segreti letti da env (GitHub Secrets):
-//   ANTHROPIC_API_KEY, BRAVE_API_KEY, WP_USER, WP_APP_PASSWORD
-//   OPENAI_API_KEY (opzionale: se manca, immagine saltata, articolo comunque ok)
+//   ANTHROPIC_API_KEY, BRAVE_API_KEY
+//   OPENAI_API_KEY (opzionale: se manca, immagine di riserva, articolo comunque ok)
+//   OPENAI_IMAGE_MODEL (opzionale, variabile: forza il modello immagini)
 
-import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -30,42 +36,31 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const TOPICS_PATH = join(ROOT, "topics.json");
 const NEXT_PATH = join(ROOT, "next.json");
 const ROTATION_STATE_PATH = join(ROOT, "ops", "rotation-state.json");
+// Coda letta dal plugin WordPress (raw.githubusercontent.com, ramo main).
+const QUEUE_PATH = join(ROOT, "ops", "queue.json");
+const QUEUE_IMG_DIR = "ops/queue/img"; // relativo al repo: e' anche il path nel raw
+const QUEUE_KEEP = 8; // articoli tenuti in coda (il plugin ricorda quelli gia' importati)
+// Ultima lista nota degli articoli live: serve ad anti-doppioni e link interni
+// quando il sito non risponde (quasi sempre, dai server di GitHub).
+const LIVE_CACHE_PATH = join(ROOT, "ops", "live-posts.json");
 
 const ANTHROPIC_API_KEY = requireEnv("ANTHROPIC_API_KEY");
 const BRAVE_API_KEY = requireEnv("BRAVE_API_KEY");
-const WP_USER = requireEnv("WP_USER");
-const WP_APP_PASSWORD = requireEnv("WP_APP_PASSWORD");
 
 const WP_BASE = "https://nove-c.com";
-// User-Agent da browser reale sulle chiamate a WP: l'anti-bot di SiteGround
-// (sgcaptcha) sfida gli UA "sospetti" (il default di Node). Accesso legittimo
-// e autenticato al nostro sito; riduce i falsi positivi del WAF sull'API REST.
+// Permalink degli articoli del blog: https://nove-c.com/blog/<slug>/
+const BLOG_BASE = `${WP_BASE}/blog`;
+// User-Agent da browser reale sulla lettura (pubblica) degli articoli live:
+// l'anti-bot di SiteGround sfida gli UA "sospetti" (il default di Node).
 const WP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 const MODEL = "claude-sonnet-4-6";
 // Ripartenza programmata del blog (YYYY-MM-DD, confronto in UTC). PRIMA di
-// questa data il run da rotazione NON genera: e' la finestra in cui escono gli
-// articoli gia' pianificati a mano. Un override esplicito (next.json) pubblica
-// COMUNQUE. Passata la data, la guardia e' inerte. Svuotare (stringa vuota) o
-// rimuovere quando non serve piu'.
+// questa data il run da rotazione NON genera. Un override (next.json) pubblica
+// COMUNQUE. Passata la data, la guardia e' inerte.
 const BLOG_START_DATE = process.env.BLOG_START_DATE || "2026-07-20";
-// Retry su runner nuovo (anti-bot SiteGround). L'sgcaptcha scatta per IP del
-// runner GitHub (lotteria: ~2 su 5 bloccati alla PRIMA richiesta, misurato il
-// 2026-10-06), non per frequenza. Se la lettura iniziale di WP fallisce e non
-// e' l'ultimo tentativo, il run si ferma PRIMA di spendere (Brave/Claude/OpenAI)
-// e il workflow rilancia da un runner nuovo (IP nuovo). All'ultimo tentativo si
-// procede come prima (lettura non bloccante). Valori passati dal workflow.
-const TENTATIVO = Number(process.env.TENTATIVO || 1);
-const TENTATIVI_MAX = Number(process.env.TENTATIVI_MAX || 1);
-// Template del post (Attributi articolo -> Template = "Blog Post (Nuovo)").
-// Valore = filename del template come esposto dalla REST API WP.
-const WP_POST_TEMPLATE = "single-blog-nuovo.php";
-// Immagine in evidenza fallback (ID media WP) se la generazione fallisce.
-const FEATURED_MEDIA_FALLBACK = 5026;
-
-// MVP4/B1 — immagine in evidenza generata (OpenAI). Non bloccante: se manca la
-// key o fallisce, l'articolo esce lo stesso con l'immagine fallback.
+// MVP4/B1 — immagine in evidenza generata (OpenAI). Non bloccante.
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
-const IMAGE_QUALITY = "medium"; // resa/costo bilanciati per un articolo/settimana
+const OPENAI_IMAGE_MODEL = (process.env.OPENAI_IMAGE_MODEL || "").trim();
 // Stile fotografico costante: dà realismo e coerenza. Il SOGGETTO/registro lo
 // sceglie Claude (brief_immagine); qui fissiamo COME va fotografato.
 const STILE_IMMAGINE =
@@ -136,9 +131,9 @@ function shortenSlug(s, max = 60) {
 }
 
 // Data di pubblicazione programmata (publish differito con finestra di veto).
-// Prossime 09:00 UTC (~10-11 ora italiana) ad almeno 4h da ora: il job gira
-// lunedi notte -> l'articolo va live lunedi tarda mattina, e Daniel ha la
-// mattinata per cestinarlo se sbagliato. Ritorna ISO senza millisecondi.
+// Prossime 09:00 UTC (~10 ora italiana) ad almeno 4h da ora: il job gira la
+// domenica sera -> l'articolo esce lunedi a meta' mattina. Il plugin WP
+// garantisce comunque almeno 2h tra l'import e l'uscita. ISO senza millisecondi.
 function scheduledPublishGmt() {
   const now = new Date();
   let target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9, 0, 0));
@@ -207,14 +202,13 @@ function writeRotationState(state) {
 }
 
 // Sceglie il topic: primo in ordine di lista il cui slug NON e' ancora usato.
-// A4: un topic non-usato ma GIA' online (gemello live trovato, es. pubblicato
-// via override che non tocca la rotazione) viene saltato e raccolto in
-// `doppioni` (a fine run verra' segnato in rotazione con la data del pezzo
-// live, cosi' lo stato si auto-ripara e il salto non si ripete). Con posts
-// null (lettura fallita) il controllo doppioni e' saltato: run come prima.
-// Se sono tutti usati -> LRU (data piu' vecchia; tie-break: ordine di lista) e
-// segnala esaurito=true. Slug orfani (topic rimossi) sono ignorati: iteriamo
-// solo la lista corrente.
+// A4: un topic non-usato ma GIA' online (gemello live trovato) viene saltato e
+// raccolto in `doppioni` (a fine run verra' segnato in rotazione con la data
+// del pezzo live, cosi' lo stato si auto-ripara). Con posts null il controllo
+// doppioni e' saltato.
+// Lista esaurita -> topic null: l'argomento lo propone il TREND (vedi
+// scoutTrendTopic). NIENTE piu' LRU: ripubblicare il meno recente ha prodotto
+// 4 doppioni a novembre 2026 (cannibalizzazione SEO).
 function pickTopic(topics, state, posts) {
   const usati = state.usati || {};
   const doppioni = [];
@@ -225,18 +219,9 @@ function pickTopic(topics, state, posts) {
       doppioni.push({ slug: t.slug, date: (twin.date || "").slice(0, 10), link: twin.link });
       continue;
     }
-    return { topic: { ...t }, esaurito: false, doppioni };
+    return { topic: { ...t }, doppioni };
   }
-  // Esauriti (o rimasti solo doppioni): LRU sulla data effettiva, contando i
-  // doppioni appena trovati con la data del loro pezzo live.
-  const eff = { ...usati };
-  for (const d of doppioni) eff[d.slug] = d.date || new Date().toISOString().slice(0, 10);
-  let best = null;
-  for (const t of topics) {
-    const dd = eff[t.slug] || "";
-    if (best === null || dd < best.date) best = { topic: t, date: dd };
-  }
-  return { topic: { ...best.topic }, esaurito: true, doppioni };
+  return { topic: null, doppioni };
 }
 
 // ---------------------------------------------------------------------------
@@ -272,10 +257,11 @@ function selectTopic(posts) {
   }
 
   const state = readRotationState();
-  const { topic, esaurito, doppioni } = pickTopic(topics, state, posts);
+  const { topic, doppioni } = pickTopic(topics, state, posts);
   const template = stili[weekNumber % stili.length];
-  topic.title = topic.title.replace("{{year}}", year);
-  return { topic, template, year, weekNumber, today, override: false, state, esaurito, doppioni };
+  if (topic) topic.title = topic.title.replace("{{year}}", year);
+  // topic null = lista esaurita: main() chiede un argomento al TREND.
+  return { topic, template, year, weekNumber, today, override: false, state, doppioni, data };
 }
 
 // ---------------------------------------------------------------------------
@@ -294,6 +280,180 @@ async function braveSearch(topic, year) {
     { headers: { "Accept": "application/json", "X-Subscription-Token": BRAVE_API_KEY } },
     "Brave Search"
   );
+}
+
+// ---------------------------------------------------------------------------
+// TREND — quando la lista topics.json e' esaurita, l'argomento lo propone
+// Claude a partire dalle notizie di settore degli ultimi N giorni (Brave,
+// filtro per data). Obiettivo: articoli agganciati a cio' che la gente cerca
+// ADESSO (novita' sugli incentivi, bollette, scadenze), mai doppioni.
+// Query e finestra sono in topics.json -> "trend" (modificabili dal PM).
+// Se non trova un argomento nuovo e valido il run FALLISCE (issue): meglio
+// saltare una settimana che pubblicare un doppione.
+// ---------------------------------------------------------------------------
+const TREND_QUERY_DEFAULT = [
+  "conto termico 3.0 novita",
+  "pompa di calore incentivi",
+  "bonus casa efficienza energetica",
+  "fotovoltaico incentivi famiglie",
+  "comunita energetiche rinnovabili GSE",
+  "bollette gas luce riscaldamento",
+  "direttiva case green Italia"
+];
+
+const isoDay = (d) => d.toISOString().slice(0, 10);
+
+async function braveWeb(q, extra) {
+  const params = new URLSearchParams({ q, country: "IT", search_lang: "it", ...extra });
+  const data = await fetchJson(
+    `https://api.search.brave.com/res/v1/web/search?${params}`,
+    { headers: { "Accept": "application/json", "X-Subscription-Token": BRAVE_API_KEY } },
+    "Brave Search"
+  );
+  return ((data.web && data.web.results) || []).map((r) => ({
+    titolo: decodeEntities(r.title || "").replace(/<[^>]+>/g, ""),
+    url: r.url,
+    estratto: decodeEntities(r.description || "").replace(/<[^>]+>/g, "").slice(0, 300),
+    data: r.page_age || r.age || ""
+  }));
+}
+
+async function cercaNotizie(cfg) {
+  const giorni = Number(cfg.giorni) || 14;
+  const query = Array.isArray(cfg.query) && cfg.query.length ? cfg.query : TREND_QUERY_DEFAULT;
+  const now = new Date();
+  // Brave: intervallo di date esplicito "AAAA-MM-GGtoAAAA-MM-GG".
+  const freshness = `${isoDay(new Date(now.getTime() - giorni * 86400000))}to${isoDay(now)}`;
+  const notizie = [];
+  const visti = new Set();
+  for (const q of query) {
+    try {
+      for (const r of await braveWeb(q, { count: "8", freshness })) {
+        if (!r.url || visti.has(r.url)) continue;
+        visti.add(r.url);
+        notizie.push({ ...r, ricerca: q });
+      }
+    } catch (e) {
+      console.log(`Trend: ricerca "${q}" fallita (${e.message.slice(0, 120)})`);
+    }
+    await sleep(1100); // piani base Brave: 1 richiesta al secondo
+  }
+  return { notizie, giorni };
+}
+
+// Titoli/keyword gia' trattati: articoli live + lista topics + registro.
+function giaTrattati(posts, topics) {
+  const out = new Map();
+  for (const p of posts || []) out.set(p.slug, p.title);
+  for (const t of topics || []) out.set(t.slug, t.title);
+  try {
+    const righe = readFileSync(ARTICLES_CSV_PATH, "utf8").trim().split("\n").slice(1);
+    for (const r of righe) {
+      const c = parseCsvLine(r);
+      if (c[4]) out.set(c[4], c[2]);
+    }
+  } catch {
+    // registro assente
+  }
+  return [...out.entries()].map(([slug, title]) => ({ slug, title }));
+}
+
+function parseCsvLine(line) {
+  const out = [];
+  let cur = "";
+  let q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { out.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+const TOOL_ARGOMENTO = {
+  name: "proponi_argomento",
+  description: "Propone l'argomento del prossimo articolo del blog Nove C.",
+  input_schema: {
+    type: "object",
+    properties: {
+      titolo: { type: "string", description: "Titolo VISIBILE dell'articolo: naturale, accattivante, orientato al beneficio, senza anno e senza power word forzate" },
+      focus_keyword: { type: "string", description: "Frase chiave SEO di 2-4 parole, minuscola, come la cercherebbe una persona su Google" },
+      slug: { type: "string", description: "Slug con la focus keyword, minuscolo con trattini, max 60 caratteri, senza anno" },
+      angle: { type: "string", description: "Taglio dell'articolo in 3-6 frasi: la novita' (con i fatti presi dalle notizie), cosa cambia per privati/condomini, le leve concrete (risparmio, valore immobile, urgenza) e il ponte verso i servizi Nove C" },
+      notizie_usate: { type: "array", items: { type: "string" }, description: "URL delle notizie (dall'elenco fornito) su cui si basa l'argomento" },
+      perche: { type: "string", description: "Una frase: perche' questo argomento e' interessante ADESSO" }
+    },
+    required: ["titolo", "focus_keyword", "slug", "angle", "notizie_usate", "perche"]
+  }
+};
+
+function buildTrendPrompt(ctx, notizie, giorni, trattati, scartati) {
+  return `Sei il caporedattore del blog di Nove C Ingegneria (ESCo certificata: pompe di calore, fotovoltaico, autoconsumo/CER, riqualificazione energetica e relativi incentivi, per PRIVATI: appartamenti, ville, condomini). Il blog SUPPORTA LA VENDITA dei servizi Nove C.
+
+Oggi e' ${ctx.today}. Scegli l'argomento del prossimo articolo partendo dalle notizie degli ultimi ${giorni} giorni qui sotto. Criteri, in ordine:
+1. Agganciato a una NOVITA' o a un tema caldo di queste settimane (incentivi, decreti, scadenze, bollette, stagionalita') che le persone stanno cercando su Google.
+2. Utile a privati/condomini e con un ponte naturale verso un servizio Nove C (sostituzione caldaia con pompa di calore, Conto Termico 3.0 con sconto in fattura, fotovoltaico, autoconsumo collettivo, diagnosi/APE).
+3. NON deve essere un doppione: deve trattare un argomento DIVERSO da tutti quelli gia' pubblicati o in lista (elenco sotto), con una focus keyword diversa.
+4. Usa solo fatti presenti nelle notizie: niente date, importi o percentuali inventati. Se nessuna notizia e' adatta, scegli un tema stagionale non ancora trattato e dillo nel campo "perche".
+
+GIA' TRATTATI (non ripeterli):
+${trattati.map((t) => `- ${t.title} [${t.slug}]`).join("\n")}
+${scartati.length ? `\nPROPOSTE GIA' SCARTATE IN QUESTO RUN (non riproporle):\n${scartati.map((x) => `- ${x}`).join("\n")}\n` : ""}
+NOTIZIE (ultimi ${giorni} giorni):
+${JSON.stringify(notizie.slice(0, 40))}
+
+Rispondi CHIAMANDO il tool "proponi_argomento".`;
+}
+
+// Valida la proposta: keyword corta, slug nuovo, nessun gemello tra gli
+// articoli live e i topic in lista (stessi controlli dell'anti-doppioni A4).
+function validaProposta(input, ctx, posts) {
+  const focusKeyword = (input.focus_keyword || "").trim().toLowerCase();
+  const title = (input.titolo || "").trim();
+  const slug = shortenSlug(slugify(input.slug || focusKeyword), 60);
+  const parole = focusKeyword.split(/\s+/).filter(Boolean).length;
+  if (!title || !focusKeyword || !slug) return { errore: "proposta incompleta" };
+  if (parole < 2 || parole > 4) return { errore: `focus keyword "${focusKeyword}" di ${parole} parole (servono 2-4)` };
+  const topic = { slug, focusKeyword, title, angle: (input.angle || "").trim() };
+  const usati = (ctx.state && ctx.state.usati) || {};
+  if (slug in usati) return { errore: `slug "${slug}" gia' usato` };
+  const elenco = [...(posts || []), ...(ctx.data.topics || []).map((t) => ({ title: t.title, slug: t.slug, link: t.slug }))];
+  const twin = elenco.find((p) => isTopicTwin(p, topic));
+  if (twin) return { errore: `"${title}" e' un doppione di "${twin.title}"` };
+  const fkUsate = (ctx.data.topics || []).map((t) => (t.focusKeyword || "").toLowerCase());
+  if (fkUsate.includes(focusKeyword)) return { errore: `focus keyword "${focusKeyword}" gia' in lista` };
+  return { topic };
+}
+
+async function scoutTrendTopic(ctx, posts) {
+  const cfg = ctx.data.trend || {};
+  const { notizie, giorni } = await cercaNotizie(cfg);
+  console.log(`Trend: ${notizie.length} notizie degli ultimi ${giorni} giorni`);
+  if (!notizie.length) throw new Error("Trend: nessuna notizia trovata (ricerca Brave vuota o fallita): nessun articolo questa settimana");
+  const trattati = giaTrattati(posts, ctx.data.topics);
+  const scartati = [];
+  for (let tentativo = 1; tentativo <= 3; tentativo++) {
+    const msg = await callClaudeTool(buildTrendPrompt(ctx, notizie, giorni, trattati, scartati), TOOL_ARGOMENTO, 2000);
+    const input = toolInput(msg, TOOL_ARGOMENTO.name);
+    const v = validaProposta(input, ctx, posts);
+    if (v.topic) {
+      const usate = new Set(input.notizie_usate || []);
+      v.topic.notizie = notizie.filter((n) => usate.has(n.url)).slice(0, 6);
+      v.topic.origine = "trend";
+      console.log(`Trend: proposto "${v.topic.title}" (keyword: ${v.topic.focusKeyword}) - ${(input.perche || "").trim()}`);
+      for (const n of v.topic.notizie) console.log(`  fonte: ${n.titolo} -> ${n.url}`);
+      return v.topic;
+    }
+    console.log(`Trend: proposta ${tentativo} scartata (${v.errore})`);
+    scartati.push(`${input.titolo || "?"} [${input.focus_keyword || "?"}]: ${v.errore}`);
+  }
+  throw new Error("Trend: nessuna proposta valida dopo 3 tentativi (solo doppioni): nessun articolo questa settimana");
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +520,7 @@ function sameTopicSlug(candSlug, topicSlug) {
 //      sono keyword-led: se un pezzo live apre con la stessa keyword, compete
 //      sulla stessa SERP anche se il resto del titolo e' diverso).
 // Usato sia da A4 (salta il topic) sia da B2 (mai proporre il gemello come
-// link correlato, caso LRU dove il topic si ripubblica apposta).
+// link correlato, es. override su un tema gia' trattato).
 function isTopicTwin(p, topic) {
   if (sameTopicSlug(p.slug, topic.slug)) return true;
   if ((p.title || "").toLowerCase() === (topic.title || "").toLowerCase()) return true;
@@ -385,23 +545,33 @@ function decodeEntities(s) {
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
 }
 
-// Legge gli articoli pubblicati del blog (lettura pubblica: niente auth, meno
-// modi di fallire) e li normalizza in {title, link, slug, date}.
+// Legge gli articoli pubblicati del blog (lettura pubblica: niente auth) e li
+// normalizza in {title, link, slug, date}. UN solo tentativo con timeout: dai
+// server di GitHub l'anti-bot di SiteGround la blocca quasi sempre, e ritentare
+// non serve (il ripiego e' la cache, vedi loadLivePosts).
 async function fetchPublishedPosts() {
   const params = new URLSearchParams({
     categories: "3",
     // 1 articolo/settimana: 100 copre ~2 anni di storico in una chiamata.
-    // Quando il blog li supera, servira' la paginazione (dolore futuro, §13).
     per_page: "100",
     status: "publish",
     _fields: "title,link,slug,date"
   });
-  const posts = await fetchJson(
-    `${WP_BASE}/wp-json/wp/v2/posts?${params}`,
-    { headers: { "Accept": "application/json", "User-Agent": WP_UA } },
-    "WordPress (articoli live)"
-  );
-  if (!Array.isArray(posts)) throw new Error("WordPress (articoli live): risposta inattesa");
+  let res;
+  try {
+    res = await fetch(`${WP_BASE}/wp-json/wp/v2/posts?${params}`, {
+      headers: { "Accept": "application/json", "User-Agent": WP_UA },
+      signal: AbortSignal.timeout(20000)
+    });
+  } catch (e) {
+    throw new Error(`errore di rete (${e.message})`);
+  }
+  const text = await res.text();
+  let posts;
+  try { posts = JSON.parse(text); } catch { posts = null; }
+  if (!res.ok || !Array.isArray(posts)) {
+    throw new Error(/sgcaptcha/.test(text) ? "bloccato dall'anti-bot SiteGround" : `risposta inattesa (status ${res.status})`);
+  }
   return posts
     .map((p) => ({
       title: decodeEntities((p.title && p.title.rendered) || "").trim(),
@@ -412,9 +582,60 @@ async function fetchPublishedPosts() {
     .filter((p) => p.title && p.link);
 }
 
+// Cache degli articoli live (ops/live-posts.json, ricommittata dal workflow):
+// aggiornata ogni volta che il sito risponde + ogni articolo messo in coda.
+// NB: un articolo cestinato a mano resta in cache finche' il sito non risponde
+// di nuovo (caso raro: al massimo un link interno verso una pagina tolta).
+const LIVE_CACHE_README =
+  "Ultima lista nota degli articoli del blog (per anti-doppioni e link interni). Gestita dallo script: si aggiorna quando il sito risponde e a ogni articolo messo in coda. Non serve toccarla.";
+
+function readLiveCache() {
+  try {
+    const c = JSON.parse(readFileSync(LIVE_CACHE_PATH, "utf8"));
+    if (c && Array.isArray(c.posts)) return c;
+  } catch {
+    // assente o malformata
+  }
+  return null;
+}
+
+function writeLiveCache(posts, fonte) {
+  const out = {
+    _leggimi: LIVE_CACHE_README,
+    aggiornato: new Date().toISOString().slice(0, 10),
+    fonte,
+    posts
+  };
+  writeFileSync(LIVE_CACHE_PATH, JSON.stringify(out, null, 2) + "\n");
+}
+
+// Aggiunge in testa (piu' recente) l'articolo appena messo in coda.
+function addToLiveCache(post) {
+  const c = readLiveCache();
+  const posts = (c ? c.posts : []).filter((p) => p.slug !== post.slug);
+  writeLiveCache([post, ...posts], c ? c.fonte : "coda");
+}
+
+async function loadLivePosts() {
+  try {
+    const posts = await fetchPublishedPosts();
+    writeLiveCache(posts, "sito");
+    console.log(`Articoli live letti dal sito: ${posts.length} (cache aggiornata)`);
+    return posts;
+  } catch (e) {
+    const c = readLiveCache();
+    if (c) {
+      console.log(`Sito non leggibile da GitHub (${e.message.slice(0, 120)}): uso l'ultima lista nota (${c.posts.length} articoli, aggiornata ${c.aggiornato}).`);
+      return c.posts;
+    }
+    console.log(`Sito non leggibile (${e.message.slice(0, 120)}) e nessuna lista in cache: controllo doppioni saltato, link interni fissi.`);
+    return null;
+  }
+}
+
 // B2 — sceglie i 5 articoli live piu' pertinenti come {title, link}.
 // Pertinenza = token in comune tra keyword+titolo del topic e titolo+slug del
-// candidato; il gemello del topic e' escluso (caso LRU: si ripubblica apposta).
+// candidato; il gemello del topic e' escluso (mai linkare un doppione).
 // A parita' di punteggio vince il piu' recente (WP ordina per data, sort stabile).
 function pickRelatedPosts(posts, topic) {
   const topicToks = new Set([...relatedTokens(topic.focusKeyword), ...relatedTokens(topic.title)]);
@@ -454,7 +675,10 @@ Tono: ${ctx.template.tone}
 
 Ricerca Brave (usa SOLO per contesto aggiornato, NON copiare):
 ${JSON.stringify(braveResults)}
-
+${t.notizie && t.notizie.length ? `
+NOTIZIE DI ATTUALITA' da cui nasce questo articolo (ultime settimane). I fatti sulla novita' (date, importi, percentuali, scadenze, nomi di provvedimenti) vanno presi SOLO da qui o dalla ricerca sopra; linka la fonte principale come uno dei link esterni; se un dettaglio non c'e', NON inventarlo e resta generico. Apri l'articolo agganciando la novita': e' il motivo per cui il lettore clicca ADESSO.
+${JSON.stringify(t.notizie)}
+` : ""}
 Scrivi un articolo di 1500-2000 parole in HTML puro (solo tag ammessi: p, h2, strong, em, ul, li, a). Negli attributi HTML usa pure le normali virgolette doppie (es: <a href="https://url">): l'output passa da un tool strutturato, quindi non ci sono problemi di escaping.
 
 PARAGRAFI BREVI (importante per Rank Math): ogni <p> deve essere corto, MASSIMO 3-4 frasi e comunque MAI oltre ~110 parole. Spezza i blocchi lunghi in piu' <p> separati. I muri di testo abbassano il punteggio di leggibilita'.
@@ -482,7 +706,9 @@ ${internalLinksRule}
 Per restituire l'articolo CHIAMA il tool "pubblica_articolo" compilando TUTTI i suoi campi. La focus_keyword deve essere esattamente "${t.focusKeyword}" e l'h1 esattamente "${t.title}". Non scrivere altro testo fuori dal tool.`;
 }
 
-async function callClaude(prompt) {
+// Chiamata a Claude con output strutturato (tool use forzato): niente parsing
+// fragile del testo.
+async function callClaudeTool(prompt, tool, maxTokens) {
   return await fetchJson("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -492,33 +718,45 @@ async function callClaude(prompt) {
     },
     body: JSON.stringify({
       model: MODEL,
-      max_tokens: 8000,
-      // A1: forziamo l'output strutturato via tool use -> niente parsing
-      // fragile del testo (addio regex sulle virgolette).
-      tools: [
-        {
-          name: "pubblica_articolo",
-          description: "Restituisce l'articolo SEO completo, pronto per la bozza WordPress.",
-          input_schema: {
-            type: "object",
-            properties: {
-              titolo_seo: { type: "string", description: "Titolo SEO che INIZIA con la focus keyword esatta e contiene una power word italiana di Rank Math usata ESATTAMENTE (invariabile): essenziale, efficace, indispensabile, incredibile, irresistibile, impeccabile, straordinario, definitivo" },
-              focus_keyword: { type: "string", description: "Focus keyword esatta" },
-              meta_description: { type: "string", description: "Meta description 150-160 caratteri che CONTIENE la focus keyword esatta, preferibilmente all'inizio" },
-              slug: { type: "string", description: "Slug con la focus keyword, max 60 caratteri" },
-              estratto: { type: "string", description: "Estratto 120-160 caratteri" },
-              h1: { type: "string", description: "Titolo H1" },
-              content_html: { type: "string", description: "Corpo dell'articolo in HTML puro (solo tag p, h2, strong, em, ul, li, a)" },
-              brief_immagine: { type: "string", description: "Scena per l'immagine in evidenza (1-2 frasi). Soggetto = il tema concreto dell'articolo (piscina, edificio, interno casa, tetto fotovoltaico, prodotto), orientato all'emozione/beneficio. NIENTE tecnico/installatore salvo articoli su installazione/cantiere. NON descrivere lo stile fotografico." }
-            },
-            required: ["titolo_seo", "focus_keyword", "meta_description", "slug", "estratto", "h1", "content_html", "brief_immagine"]
-          }
-        }
-      ],
-      tool_choice: { type: "tool", name: "pubblica_articolo" },
+      max_tokens: maxTokens,
+      tools: [tool],
+      tool_choice: { type: "tool", name: tool.name },
       messages: [{ role: "user", content: prompt }]
     })
   }, "Anthropic");
+}
+
+function toolInput(message, name) {
+  const block = Array.isArray(message.content)
+    ? message.content.find((b) => b.type === "tool_use" && b.name === name)
+    : null;
+  if (!block || !block.input) {
+    throw new Error(`Claude non ha restituito il tool '${name}'. Risposta: ` + JSON.stringify(message).substring(0, 300));
+  }
+  return block.input;
+}
+
+const TOOL_ARTICOLO = {
+  name: "pubblica_articolo",
+  description: "Restituisce l'articolo SEO completo, pronto per la bozza WordPress.",
+  input_schema: {
+    type: "object",
+    properties: {
+      titolo_seo: { type: "string", description: "Titolo SEO che INIZIA con la focus keyword esatta e contiene una power word italiana di Rank Math usata ESATTAMENTE (invariabile): essenziale, efficace, indispensabile, incredibile, irresistibile, impeccabile, straordinario, definitivo" },
+      focus_keyword: { type: "string", description: "Focus keyword esatta" },
+      meta_description: { type: "string", description: "Meta description 150-160 caratteri che CONTIENE la focus keyword esatta, preferibilmente all'inizio" },
+      slug: { type: "string", description: "Slug con la focus keyword, max 60 caratteri" },
+      estratto: { type: "string", description: "Estratto 120-160 caratteri" },
+      h1: { type: "string", description: "Titolo H1" },
+      content_html: { type: "string", description: "Corpo dell'articolo in HTML puro (solo tag p, h2, strong, em, ul, li, a)" },
+      brief_immagine: { type: "string", description: "Scena per l'immagine in evidenza (1-2 frasi). Soggetto = il tema concreto dell'articolo (piscina, edificio, interno casa, tetto fotovoltaico, prodotto), orientato all'emozione/beneficio. NIENTE tecnico/installatore salvo articoli su installazione/cantiere. NON descrivere lo stile fotografico." }
+    },
+    required: ["titolo_seo", "focus_keyword", "meta_description", "slug", "estratto", "h1", "content_html", "brief_immagine"]
+  }
+};
+
+async function callClaude(prompt) {
+  return await callClaudeTool(prompt, TOOL_ARTICOLO, 8000);
 }
 
 // ---------------------------------------------------------------------------
@@ -597,16 +835,7 @@ function ensureKwInMeta(meta, focusKw) {
 // quindi niente piu' strip fence / swap virgolette / JSON.parse del testo.
 // ---------------------------------------------------------------------------
 function parseArticle(message, related = []) {
-  const block = Array.isArray(message.content)
-    ? message.content.find((b) => b.type === "tool_use" && b.name === "pubblica_articolo")
-    : null;
-  if (!block || !block.input) {
-    throw new Error(
-      "Claude non ha restituito il tool 'pubblica_articolo'. Risposta: " +
-        JSON.stringify(message).substring(0, 300)
-    );
-  }
-  const parsed = block.input;
+  const parsed = toolInput(message, TOOL_ARTICOLO.name);
 
   // Sanitize HTML
   let html = (parsed.content_html || "").trim();
@@ -639,7 +868,13 @@ function parseArticle(message, related = []) {
   if (slug.length < 10 && focusKw) {
     slug = focusKw.toLowerCase().replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-").substring(0, 60);
   }
-  slug = shortenSlug(slug, 60); // URL corta (Rank Math preferisce slug brevi)
+  // URL corta (Rank Math preferisce slug brevi) e solo [a-z0-9-]: lo slug finisce
+  // anche nell'id del pacchetto e nel nome dell'immagine (regex del plugin).
+  slug = shortenSlug(
+    slug.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""),
+    60
+  );
 
   const ctaHtml = '<a href="https://nove-c.com/soluzioni/conto-termico-3-0-incentivi-fino-al-65-senza-anticipo/" style="font-weight:bold;">Contatta Nove C per una verifica di ammissibilita gratuita e scopri quanto puoi risparmiare con il Conto Termico 3.0</a>';
 
@@ -647,36 +882,20 @@ function parseArticle(message, related = []) {
   const seoTitle = buildSeoTitle(parsed.titolo_seo, focusKw);
   const metaDescription = ensureKwInMeta(parsed.meta_description, focusKw);
 
-  const patch_body = {
-    // Publish PROGRAMMATO (non piu' draft): va online da solo a scheduledPublishGmt(),
-    // ma Daniel ha la finestra del mattino per cestinarlo. Mai publish immediato.
-    status: "future",
-    date_gmt: scheduledPublishGmt(),
-    // TITOLO VISIBILE (H1 in pagina + home) = h1 NATURALE del topic (capitalizzato,
-    // leggibile), NON il titolo SEO keyword-led. Da quando le focus keyword sono
-    // minuscole, usare titolo_seo qui produceva H1 tipo "pompa di calore condominio:
-    // Guida..." (bug segnalato dal PM). Il titolo keyword-led resta dove serve:
-    // SOLO nel tag <title> (rank_math_title), che e' quello che legge Google.
-    title: capFirst((parsed.h1 || "").trim()) || parsed.titolo_seo || "Articolo Nove C",
-    slug: slug,
-    template: WP_POST_TEMPLATE,
-    categories: [3],
-    featured_media: FEATURED_MEDIA_FALLBACK,
-    excerpt: metaDescription,
-    acf: {
-      titoli: { titolo_h2: "", testo: html, testo_call_to_action: ctaHtml },
-      estratto: parsed.estratto || metaDescription
-    }
-  };
-
   return {
-    titolo_seo: patch_body.title,
+    // TITOLO VISIBILE (H1 in pagina + home) = h1 NATURALE del topic (capitalizzato),
+    // NON il titolo SEO keyword-led (bug segnalato dal PM: H1 tipo "pompa di
+    // calore condominio: Guida..."). Il titolo keyword-led va SOLO nel tag
+    // <title> (rank_math_title), che e' quello che legge Google.
+    title: capFirst((parsed.h1 || "").trim()) || parsed.titolo_seo || "Articolo Nove C",
     seo_title: seoTitle,
     focus_keyword: focusKw,
     meta_description: metaDescription,
     slug: slug,
+    estratto: parsed.estratto || metaDescription,
+    html,
+    cta_html: ctaHtml,
     brief_immagine: (parsed.brief_immagine || "").trim(),
-    patch_body: patch_body,
     diagnostics: {
       wordCount, h2Count, kwCount, kwInFirst, kwInH2, kwDensity, extLinks, intLinks,
       relatedAvailable: related.length, relatedUsed,
@@ -761,15 +980,16 @@ function appendArticleLog(fields) {
 
 // Riepilogo nel summary della Action (GITHUB_STEP_SUMMARY e' il file magico
 // di GitHub Actions; fuori da Actions la variabile manca e non si scrive nulla).
-function writeStepSummary(article, post, regole, origine) {
+function writeStepSummary(article, pkg, regole, origine) {
   if (!process.env.GITHUB_STEP_SUMMARY) return;
   const d = article.diagnostics;
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
-    "## Articolo generato",
+    "## Articolo in coda per WordPress",
     "",
-    `**${article.patch_body.title}**`,
+    `**${article.title}**`,
     "",
-    `- Post WP: [${post.id}](${WP_BASE}/wp-admin/post.php?post=${post.id}&action=edit) — publish ${article.patch_body.date_gmt} UTC (${origine})`,
+    `- Uscita prevista ${pkg.data_gmt} UTC (${origine}) — il plugin del sito lo crea come programmato entro un'ora`,
+    `- Immagine: ${pkg.immagine ? pkg.immagine.path : "di riserva"}`,
     `- Focus keyword: ${article.focus_keyword}`,
     `- Parole: ${d.wordCount} · Regole SEO: ${regole.ok}/${regole.total} · Link correlati: ${d.relatedUsed}/${d.relatedAvailable}`,
     ""
@@ -777,130 +997,150 @@ function writeStepSummary(article, post, regole, origine) {
 }
 
 // ---------------------------------------------------------------------------
-// NODO: "Crea Post WordPress" — crea il post (programmato)
+// MVP4/B1 — Immagine in evidenza (OpenAI). Il SOGGETTO arriva da Claude
+// (brief_immagine), qui si aggiunge lo stile fotografico fisso.
+// Il modello NON e' piu' scritto nel codice: gpt-image-1 e' stato spento da
+// OpenAI il 23/10/2026 e per 7 settimane gli articoli sono usciti con
+// l'immagine di riserva. Ora: variabile OPENAI_IMAGE_MODEL se impostata,
+// altrimenti il GPT Image piu' recente tra quelli che l'account vede attivi.
 // ---------------------------------------------------------------------------
-function wpAuthHeader() {
-  return "Basic " + Buffer.from(`${WP_USER}:${WP_APP_PASSWORD}`).toString("base64");
+async function imageModels() {
+  if (OPENAI_IMAGE_MODEL) return [OPENAI_IMAGE_MODEL];
+  const data = await fetchJson("https://api.openai.com/v1/models", {
+    headers: { "Authorization": `Bearer ${OPENAI_API_KEY}` }
+  }, "OpenAI (elenco modelli)");
+  const ver = (id) => {
+    const m = id.match(/^gpt-image-(\d+(?:\.\d+)?)/i);
+    return m ? parseFloat(m[1]) : 0;
+  };
+  const isMini = (id) => /mini/i.test(id);
+  const isSnapshot = (id) => /-\d{4}-\d{2}-\d{2}$/.test(id);
+  return ((data.data || []).map((m) => m.id))
+    .filter((id) => /^gpt-image/i.test(id))
+    // versione piu' alta prima; le "mini" e gli snapshot datati in fondo
+    .sort((a, b) => isMini(a) - isMini(b) || ver(b) - ver(a) || isSnapshot(a) - isSnapshot(b) || a.localeCompare(b));
 }
 
-async function createDraft(patch_body) {
-  return await fetchJson(`${WP_BASE}/wp-json/wp/v2/posts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": wpAuthHeader(), "User-Agent": WP_UA },
-    body: JSON.stringify(patch_body)
-  }, "WordPress (crea post)");
+function imageExt(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xd8) return "jpg";
+  if (buf.slice(0, 4).toString("latin1") === "RIFF" && buf.slice(8, 12).toString("latin1") === "WEBP") return "webp";
+  return "png";
 }
 
-// ---------------------------------------------------------------------------
-// NODO: "Rank Math updateMeta" — imposta i meta SEO
-// ---------------------------------------------------------------------------
-async function updateRankMath(postId, article) {
-  return await fetchJson(`${WP_BASE}/wp-json/rankmath/v1/updateMeta`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": wpAuthHeader(), "User-Agent": WP_UA },
-    body: JSON.stringify({
-      objectType: "post",
-      objectID: postId,
-      meta: {
-        rank_math_focus_keyword: article.focus_keyword,
-        rank_math_title: `${article.seo_title} | Nove C`,
-        rank_math_description: article.meta_description
-      }
-    })
-  }, "Rank Math (updateMeta)");
-}
-
-// ---------------------------------------------------------------------------
-// MVP4/B1 — Immagine in evidenza: genera con OpenAI, carica su WP, imposta l'alt.
-// Il SOGGETTO/registro arriva da Claude (brief_immagine); qui aggiungiamo lo
-// stile fotografico fisso e gestiamo generazione + upload.
-// ---------------------------------------------------------------------------
 async function generateImage(brief) {
   if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY non configurata");
   const prompt = `${brief} ${STILE_IMMAGINE}`;
-  const data = await fetchJson("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: { "Authorization": `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "gpt-image-1", prompt, size: "1536x1024", quality: IMAGE_QUALITY, n: 1 })
-  }, "OpenAI immagine");
-  const b64 = data.data && data.data[0] && data.data[0].b64_json;
-  if (!b64) throw new Error("nessuna immagine nella risposta OpenAI");
-  return Buffer.from(b64, "base64");
+  const modelli = await imageModels();
+  if (!modelli.length) throw new Error("nessun modello GPT Image disponibile per questa chiave OpenAI");
+  let ultimoErrore;
+  for (const model of modelli.slice(0, 3)) {
+    // Prima la richiesta completa (JPEG compresso: pesa ~10 volte meno nel
+    // repo), poi quella minima se il modello rifiuta qualche parametro.
+    const varianti = [
+      { model, prompt, n: 1, size: "1536x1024", quality: "medium", output_format: "jpeg", output_compression: 82 },
+      { model, prompt, n: 1 }
+    ];
+    for (const body of varianti) {
+      try {
+        const data = await fetchJson("https://api.openai.com/v1/images/generations", {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        }, `OpenAI immagine (${model})`);
+        const img = data.data && data.data[0];
+        if (img && img.b64_json) return { buf: Buffer.from(img.b64_json, "base64"), model };
+        if (img && img.url) {
+          const r = await fetch(img.url);
+          if (r.ok) return { buf: Buffer.from(await r.arrayBuffer()), model };
+        }
+        ultimoErrore = new Error(`nessuna immagine nella risposta di ${model}`);
+      } catch (e) {
+        ultimoErrore = e;
+        // 400/404 = modello o parametro rifiutato: prova la variante successiva
+        if (!/ha risposto 40[04]/.test(e.message)) throw e;
+      }
+    }
+  }
+  throw ultimoErrore;
 }
 
-async function uploadFeaturedImage(pngBuffer, focusKeyword, slug) {
-  const filename = ((slug || "immagine").replace(/[^a-z0-9-]/gi, "-").slice(0, 60)) + ".png";
-  // 1) upload binario nella media library
-  const media = await fetchJson(`${WP_BASE}/wp-json/wp/v2/media`, {
-    method: "POST",
-    headers: {
-      "Authorization": wpAuthHeader(),
-      "Content-Type": "image/png",
-      "Content-Disposition": `attachment; filename="${filename}"`,
-      "User-Agent": WP_UA
-    },
-    body: pngBuffer
-  }, "WordPress (upload media)");
-  // 2) alt text con la focus keyword (chiude il check Rank Math sull'alt)
-  await fetchJson(`${WP_BASE}/wp-json/wp/v2/media/${media.id}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": wpAuthHeader(), "User-Agent": WP_UA },
-    body: JSON.stringify({ alt_text: capFirst(focusKeyword), title: capFirst(focusKeyword) })
-  }, "WordPress (alt media)");
-  return media.id;
+// ---------------------------------------------------------------------------
+// PULL — coda per il plugin WordPress (ops/queue.json + ops/queue/img/).
+// Il plugin "Nove C Blog Bot" la scarica ogni ora da raw.githubusercontent.com,
+// importa una volta sola ogni pacchetto (per id) e crea il post PROGRAMMATO
+// (con almeno 2 ore di finestra di veto, anche se arriva in ritardo).
+// ---------------------------------------------------------------------------
+const QUEUE_README =
+  "Coda degli articoli generati dal bot. La legge ogni ora il plugin 'Nove C Blog Bot' su nove-c.com e crea il post programmato. Gestita dallo script: non modificare a mano.";
+
+function readQueue() {
+  try {
+    const q = JSON.parse(readFileSync(QUEUE_PATH, "utf8"));
+    if (q && Array.isArray(q.articoli)) return q.articoli;
+  } catch {
+    // coda assente
+  }
+  return [];
+}
+
+function writeQueue(pkg) {
+  const articoli = [...readQueue().filter((a) => a.id !== pkg.id), pkg].slice(-QUEUE_KEEP);
+  writeFileSync(QUEUE_PATH, JSON.stringify({ _leggimi: QUEUE_README, articoli }, null, 2) + "\n");
+  // Immagini dei pacchetti usciti dalla coda: via (restano nella storia git).
+  const tenute = new Set(articoli.map((a) => a.immagine && a.immagine.path).filter(Boolean));
+  try {
+    for (const f of readdirSync(join(ROOT, QUEUE_IMG_DIR))) {
+      if (!tenute.has(`${QUEUE_IMG_DIR}/${f}`)) unlinkSync(join(ROOT, QUEUE_IMG_DIR, f));
+    }
+  } catch {
+    // cartella assente
+  }
+}
+
+function nowGmt() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "");
 }
 
 // ---------------------------------------------------------------------------
 // Orchestrazione
 // ---------------------------------------------------------------------------
 async function main() {
-  // Pausa programmata: fino a BLOG_START_DATE il cron NON genera dalla rotazione
-  // (finestra per gli articoli gia' pianificati a mano). Un override esplicito in
-  // next.json PASSA sempre: se Daniel forza un titolo, quello esce comunque.
+  // Pausa programmata: fino a BLOG_START_DATE il cron NON genera dalla rotazione.
+  // Un override esplicito in next.json PASSA sempre.
   const oggi = new Date().toISOString().slice(0, 10);
   if (BLOG_START_DATE && oggi < BLOG_START_DATE && !readOverride()) {
-    console.log(`BLOG IN PAUSA fino al ${BLOG_START_DATE} (oggi ${oggi}): rotazione sospesa, escono gli articoli gia' pianificati. Un override in next.json pubblica comunque.`);
+    console.log(`BLOG IN PAUSA fino al ${BLOG_START_DATE} (oggi ${oggi}): rotazione sospesa. Un override in next.json pubblica comunque.`);
     return;
   }
 
-  // B2 + A4 — una sola lettura del blog: alimenta anti-doppioni e correlati.
-  // Fa anche da sonda: nello storico, ogni volta che questa GET e' fallita
-  // (anti-bot, 500, rete) sono falliti anche upload e crea post. Se non e'
-  // l'ultimo tentativo -> marker WP_BLOCCATO, uscita pulita, il workflow rilancia.
-  // All'ultimo tentativo resta NON bloccante (si procede come prima di B2/A4).
-  let posts = null;
-  try {
-    posts = await fetchPublishedPosts();
-    console.log(`Articoli live sul blog: ${posts.length}`);
-  } catch (e) {
-    if (TENTATIVO < TENTATIVI_MAX) {
-      console.error(`WordPress non raggiungibile da questo runner (${e.message.slice(0, 160)})`);
-      console.log(`WP_BLOCCATO: tentativo ${TENTATIVO}/${TENTATIVI_MAX} fermato prima di generare (nessuna spesa API). Il workflow rilancia da un altro runner.`);
-      return;
-    }
-    console.error(`Lettura articoli live fallita (${e.message}): controllo doppioni saltato, link interni fissi`);
-  }
+  // B2 + A4 — articoli live (dal sito se risponde, altrimenti dalla cache).
+  const posts = await loadLivePosts();
 
   const ctx = selectTopic(posts);
   for (const d of ctx.doppioni || []) {
     console.log(`A4: topic "${d.slug}" gia' online (${d.link}) -> saltato, verra' segnato in rotazione`);
   }
+  let origine;
   if (ctx.override) {
+    origine = "override";
     console.log(`Override one-off (next.json): "${ctx.topic.title}"`);
     // A4 sull'override: solo avviso (se Daniel forza un titolo, comanda lui).
     const twin = posts ? findLiveTwin(posts, ctx.topic) : null;
     if (twin) console.log(`A4 (avviso): un pezzo simile e' gia' online: ${twin.link}`);
-  } else if (ctx.esaurito) {
-    console.log(`Topic (rotazione, ARGOMENTI ESAURITI -> LRU): ${ctx.topic.focusKeyword}`);
+  } else if (ctx.topic) {
+    origine = "rotazione";
+    console.log(`Topic (lista topics.json): ${ctx.topic.focusKeyword}`);
   } else {
-    console.log(`Topic (rotazione tracciata): ${ctx.topic.focusKeyword}`);
+    origine = "trend";
+    console.log("Lista topics.json esaurita: cerco un argomento nelle notizie recenti (trend).");
+    ctx.topic = await scoutTrendTopic(ctx, posts);
   }
   console.log(`Template: ${ctx.template.name}`);
 
   const braveResults = await braveSearch(ctx.topic, ctx.year);
   console.log("Brave Search: ok");
 
-  // B2 — articoli correlati per i link interni, dagli articoli live gia' letti.
+  // B2 — articoli correlati per i link interni.
   let related = posts ? pickRelatedPosts(posts, ctx.topic) : [];
   if (related.length >= 2) {
     console.log(`Articoli correlati (candidati link interni): ${related.length}`);
@@ -917,73 +1157,84 @@ async function main() {
   console.log("Diagnostica SEO:", JSON.stringify(article.diagnostics));
   const regole = verifyArticle(article);
 
-  // Immagine in evidenza (non bloccante): se generazione/upload falliscono,
-  // l'articolo esce comunque con l'immagine fallback. Il brief va nel log:
-  // e' il modo per accorgersi se i soggetti tornano monotoni (bug operaio).
+  const creato = nowGmt();
+  const id = `${creato.slice(0, 10).replace(/-/g, "")}-${article.slug}`.slice(0, 70).replace(/-+$/, "");
+
+  // Immagine in evidenza (non bloccante): se fallisce, il plugin mette quella
+  // di riserva. Il brief va nel log per accorgersi di soggetti monotoni.
+  let immagine = null;
   if (article.brief_immagine) {
     console.log(`Brief immagine: ${article.brief_immagine}`);
     try {
-      const png = await generateImage(article.brief_immagine);
-      const mediaId = await uploadFeaturedImage(png, article.focus_keyword, article.slug);
-      article.patch_body.featured_media = mediaId;
-      console.log(`Immagine in evidenza generata: media id ${mediaId}`);
+      const { buf, model } = await generateImage(article.brief_immagine);
+      const path = `${QUEUE_IMG_DIR}/${id}.${imageExt(buf)}`;
+      mkdirSync(join(ROOT, QUEUE_IMG_DIR), { recursive: true });
+      writeFileSync(join(ROOT, path), buf);
+      immagine = { path, alt: capFirst(article.focus_keyword) };
+      console.log(`Immagine in evidenza generata con ${model}: ${path} (${Math.round(buf.length / 1024)} KB)`);
     } catch (e) {
-      console.error(`Immagine saltata (non bloccante): ${e.message}`);
+      console.error(`Immagine saltata (non bloccante): ${e.message.slice(0, 300)}`);
     }
   }
 
-  const post = await createDraft(article.patch_body);
-  console.log(`Articolo creato (${post.status}): id ${post.id}, publish previsto ${article.patch_body.date_gmt} UTC`);
+  const pkg = {
+    id,
+    creato_gmt: creato,
+    data_gmt: scheduledPublishGmt(),
+    origine,
+    titolo: article.title,
+    slug: article.slug,
+    contenuto_html: article.html,
+    cta_html: article.cta_html,
+    estratto: article.estratto,
+    riassunto: article.meta_description,
+    seo: {
+      focus_keyword: article.focus_keyword,
+      titolo: `${article.seo_title} | Nove C`,
+      descrizione: article.meta_description
+    },
+    immagine
+  };
+  writeQueue(pkg);
+  console.log(`Articolo in coda: ${id} (uscita prevista ${pkg.data_gmt} UTC). Il plugin del sito lo crea come programmato entro un'ora.`);
 
-  await updateRankMath(post.id, article);
-  console.log("Rank Math: meta impostati");
+  addToLiveCache({ title: article.title, link: `${BLOG_BASE}/${article.slug}/`, slug: article.slug, date: pkg.data_gmt });
 
-  // D1 — registro storico + riepilogo nella Action (solo a run riuscito).
-  const origine = ctx.override ? "override" : (ctx.esaurito ? "lru" : "rotazione");
+  // D1 — registro storico + riepilogo nella Action.
   appendArticleLog([
-    new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    post.id,
-    article.patch_body.title,
+    creato + "Z",
+    "coda",
+    article.title,
     article.focus_keyword,
     article.slug,
     article.diagnostics.wordCount,
     `${regole.ok}/${regole.total}`,
     `${article.diagnostics.relatedUsed}/${article.diagnostics.relatedAvailable}`,
-    article.patch_body.featured_media === FEATURED_MEDIA_FALLBACK ? "fallback" : article.patch_body.featured_media,
-    article.patch_body.date_gmt,
+    immagine ? immagine.path : "fallback",
+    pkg.data_gmt,
     origine
   ]);
   console.log("Registro storico aggiornato: ops/articles.csv");
-  writeStepSummary(article, post, regole, origine);
+  writeStepSummary(article, pkg, regole, origine);
 
-  // Override consumato solo a run riuscito: svuota next.json (il workflow
-  // committa il file ripulito). Su errore l'override resta per il retry.
+  // Override consumato solo a run riuscito: svuota next.json.
   if (ctx.override) {
     clearOverride();
     console.log("Override consumato: next.json svuotato (torna in rotazione).");
   } else {
-    // Marca il topic come usato SOLO a pubblicazione riuscita (come clearOverride):
-    // su errore il topic resta disponibile per il retry. Lo stato viene
-    // ri-committato su main dal workflow (come next.json / log).
+    // Topic segnato come usato SOLO a run riuscito (su errore resta disponibile).
     ctx.state.usati = ctx.state.usati || {};
-    // A4: i doppioni saltati vengono segnati con la data del pezzo live, cosi'
-    // la rotazione si auto-ripara e il salto non si ripete a ogni run.
+    // A4: i doppioni saltati vengono segnati con la data del pezzo live.
     for (const d of ctx.doppioni || []) {
-      ctx.state.usati[d.slug] = d.date || new Date().toISOString().slice(0, 10);
+      ctx.state.usati[d.slug] = d.date || oggi;
       console.log(`Rotazione: "${d.slug}" segnato come gia' pubblicato (${ctx.state.usati[d.slug]}, doppione live).`);
     }
-    ctx.state.usati[ctx.topic.slug] = new Date().toISOString().slice(0, 10);
+    ctx.state.usati[ctx.topic.slug] = oggi;
     writeRotationState(ctx.state);
     console.log(`Rotazione: "${ctx.topic.slug}" segnato come usato.`);
-    // Marker per lo step di notifica nel workflow (issue "argomenti esauriti").
-    if (ctx.esaurito) {
-      console.log("ARGOMENTI_ESAURITI: tutti i topic sono gia' stati pubblicati; ripubblicato il meno recente (LRU). Aggiungi nuovi topic a topics.json.");
-    }
   }
 
-  console.log(`\nFatto. Articolo programmato (rivedi o cestina entro la mattina):`);
-  console.log(`  Admin:     ${WP_BASE}/wp-admin/post.php?post=${post.id}&action=edit`);
-  console.log(`  Anteprima: ${WP_BASE}/?p=${post.id}&preview=true`);
+  console.log(`\nFatto. Entro un'ora lo trovi in WordPress tra gli articoli programmati (Strumenti -> Blog Bot per lo stato).`);
 }
 
 main().catch((err) => {
