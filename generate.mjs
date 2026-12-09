@@ -143,6 +143,22 @@ function scheduledPublishGmt() {
   return target.toISOString().replace(/\.\d{3}Z$/, "");
 }
 
+// Numero WhatsApp per le CTA (topics.json -> contatti.whatsapp). Vuoto = niente
+// CTA WhatsApp. Accetta "+39 333 123 4567", "3331234567", "393331234567".
+function whatsappLink(titolo) {
+  let num = "";
+  try {
+    num = String((JSON.parse(readFileSync(TOPICS_PATH, "utf8")).contatti || {}).whatsapp || "");
+  } catch {
+    return "";
+  }
+  num = num.replace(/\D/g, "").replace(/^00/, "");
+  if (/^3\d{8,9}$/.test(num)) num = "39" + num; // cellulare italiano senza prefisso
+  if (num.length < 10) return "";
+  const testo = `Ciao Nove C, ho letto l'articolo "${titolo}" e vorrei un consiglio sul mio caso.`;
+  return `https://wa.me/${num}?text=${encodeURIComponent(testo)}`;
+}
+
 // Legge l'override one-off da next.json. Ritorna null se assente o senza titolo.
 function readOverride() {
   try {
@@ -764,9 +780,10 @@ const TOOL_ARTICOLO = {
       estratto: { type: "string", description: "Estratto 120-160 caratteri" },
       h1: { type: "string", description: "Titolo H1" },
       content_html: { type: "string", description: "Corpo dell'articolo in HTML puro (solo tag p, h2, strong, em, ul, li, a)" },
+      cta_whatsapp: { type: "string", description: "Frase di aggancio (max 18 parole) che invita a scrivere a Nove C su WhatsApp, legata al problema concreto di QUESTO articolo e rivolta al lettore. Es: 'Vuoi sapere quanto incentivo spetta al tuo condominio?'. Niente link, solo il testo." },
       brief_immagine: { type: "string", description: "Scena per l'immagine in evidenza (1-2 frasi). Soggetto = il tema concreto dell'articolo (piscina, edificio, interno casa, tetto fotovoltaico, prodotto), orientato all'emozione/beneficio. NIENTE tecnico/installatore salvo articoli su installazione/cantiere. NON descrivere lo stile fotografico." }
     },
-    required: ["titolo_seo", "focus_keyword", "meta_description", "slug", "estratto", "h1", "content_html", "brief_immagine"]
+    required: ["titolo_seo", "focus_keyword", "meta_description", "slug", "estratto", "h1", "content_html", "cta_whatsapp", "brief_immagine"]
   }
 };
 
@@ -891,7 +908,23 @@ function parseArticle(message, related = []) {
     60
   );
 
-  const ctaHtml = '<a href="https://nove-c.com/soluzioni/conto-termico-3-0-incentivi-fino-al-65-senza-anticipo/" style="font-weight:bold;">Contatta Nove C per una verifica di ammissibilita gratuita e scopri quanto puoi risparmiare con il Conto Termico 3.0</a>';
+  let ctaHtml = '<a href="https://nove-c.com/soluzioni/conto-termico-3-0-incentivi-fino-al-65-senza-anticipo/" style="font-weight:bold;">Contatta Nove C per una verifica di ammissibilita gratuita e scopri quanto puoi risparmiare con il Conto Termico 3.0</a>';
+
+  // CTA WhatsApp (lead): a meta' articolo, prima del terzo H2, una frase di
+  // aggancio sul tema + link wa.me con messaggio precompilato; e anche nella
+  // CTA finale. Solo se il numero e' impostato in topics.json -> contatti.
+  // Inserita DOPO la diagnostica: le metriche SEO restano quelle del testo.
+  const wa = whatsappLink(capFirst((parsed.h1 || "").trim()));
+  let ctaWhatsapp = false;
+  if (wa) {
+    const gancio = (parsed.cta_whatsapp || "Hai un dubbio sul tuo caso?").replace(/<[^>]+>/g, "").trim();
+    const box = `<p><strong>${gancio}</strong> <a href="${wa}" target="_blank" rel="nofollow noopener">Scrivici su WhatsApp</a>: ti risponde un tecnico di Nove C.</p>`;
+    const h2 = [...html.matchAll(/<h2[\s>]/gi)];
+    const at = h2.length >= 3 ? h2[2].index : (h2.length ? h2[h2.length - 1].index : html.length);
+    html = html.slice(0, at) + box + html.slice(at);
+    ctaHtml += `<br><a href="${wa}" target="_blank" rel="nofollow noopener">Oppure scrivici subito su WhatsApp</a>`;
+    ctaWhatsapp = true;
+  }
 
   // Garanzie SEO (Rank Math): titolo SEO keyword-led + power word, FK nella meta.
   const seoTitle = buildSeoTitle(parsed.titolo_seo, focusKw);
@@ -914,7 +947,7 @@ function parseArticle(message, related = []) {
     diagnostics: {
       wordCount, h2Count, kwCount, kwInFirst, kwInH2, kwDensity, extLinks, intLinks,
       relatedAvailable: related.length, relatedUsed,
-      slugLen: slug.length, maxParaWords,
+      slugLen: slug.length, maxParaWords, ctaWhatsapp,
       powerWordInTitle: hasPowerWord(seoTitle),
       warnings: [
         wordCount < 1500 ? "Word count basso: " + wordCount : null,
@@ -959,7 +992,8 @@ function verifyArticle(article) {
     ...(d.relatedAvailable >= 2
       ? [[`Almeno 2 link interni ad articoli correlati reali (usati ${d.relatedUsed}/${d.relatedAvailable})`, d.relatedUsed >= 2]]
       : []),
-    [`Paragrafi brevi (piu' lungo: ${d.maxParaWords} parole, max 120)`, d.maxParaWords <= 120]
+    [`Paragrafi brevi (piu' lungo: ${d.maxParaWords} parole, max 120)`, d.maxParaWords <= 120],
+    ["CTA WhatsApp nel testo (numero in topics.json -> contatti)", d.ctaWhatsapp]
   ];
   const failed = checks.filter(([, ok]) => !ok);
   console.log("VERIFICA REGOLE SEO (pre-publish):");
