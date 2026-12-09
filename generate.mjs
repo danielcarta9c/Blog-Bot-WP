@@ -431,6 +431,18 @@ function validaProposta(input, ctx, posts) {
   return { topic };
 }
 
+// Notizie degli ultimi giorni sulla keyword di un argomento gia' scelto.
+async function notizieDelTema(topic, cfg) {
+  try {
+    const kw = topic.focusKeyword;
+    const { notizie } = await cercaNotizie({ giorni: (cfg && cfg.giorni) || 14, query: [kw, `${kw} incentivi novita`] });
+    return notizie.slice(0, 8);
+  } catch (e) {
+    console.log(`Notizie sul tema non disponibili (${e.message.slice(0, 120)})`);
+    return [];
+  }
+}
+
 async function scoutTrendTopic(ctx, posts) {
   const cfg = ctx.data.trend || {};
   const { notizie, giorni } = await cercaNotizie(cfg);
@@ -675,7 +687,10 @@ Tono: ${ctx.template.tone}
 
 Ricerca Brave (usa SOLO per contesto aggiornato, NON copiare):
 ${JSON.stringify(braveResults)}
-${t.notizie && t.notizie.length ? `
+${t.notizie && t.notizie.length && t.origine !== "trend" ? `
+NOTIZIE DEGLI ULTIMI GIORNI sul tema (attualita'). Se una e' davvero pertinente, AGGANCIALA: apri l'articolo con la novita' (e' il motivo per cui il lettore clicca ADESSO) e linka la fonte come uno dei link esterni. I fatti sulla novita' (date, importi, scadenze) vanno presi SOLO da qui: se un dettaglio non c'e', NON inventarlo. Se nessuna notizia e' pertinente, ignorale e scrivi l'articolo normalmente.
+${JSON.stringify(t.notizie)}
+` : ""}${t.notizie && t.notizie.length && t.origine === "trend" ? `
 NOTIZIE DI ATTUALITA' da cui nasce questo articolo (ultime settimane). I fatti sulla novita' (date, importi, percentuali, scadenze, nomi di provvedimenti) vanno presi SOLO da qui o dalla ricerca sopra; linka la fonte principale come uno dei link esterni; se un dettaglio non c'e', NON inventarlo e resta generico. Apri l'articolo agganciando la novita': e' il motivo per cui il lettore clicca ADESSO.
 ${JSON.stringify(t.notizie)}
 ` : ""}
@@ -1134,6 +1149,14 @@ async function main() {
     origine = "trend";
     console.log("Lista topics.json esaurita: cerco un argomento nelle notizie recenti (trend).");
     ctx.topic = await scoutTrendTopic(ctx, posts);
+  }
+  if (origine !== "trend") {
+    // Anche gli argomenti scelti a mano (lista o next.json) si agganciano
+    // all'attualita': notizie degli ultimi giorni sulla loro keyword. Non
+    // bloccante: senza notizie l'articolo esce come prima.
+    ctx.topic.notizie = await notizieDelTema(ctx.topic, ctx.data ? ctx.data.trend : null);
+    console.log(`Notizie recenti sul tema: ${ctx.topic.notizie.length}`);
+    for (const n of ctx.topic.notizie.slice(0, 3)) console.log(`  - ${n.titolo} -> ${n.url}`);
   }
   console.log(`Template: ${ctx.template.name}`);
 
