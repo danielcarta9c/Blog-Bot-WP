@@ -109,15 +109,31 @@ function ncbb_autore() {
 // Controllo della coda: scarica ops/queue.json e importa le novita'.
 // ---------------------------------------------------------------------------
 function ncbb_controlla_coda() {
-	if (get_transient('ncbb_lock')) {
+	// Lock atomico: add_option fallisce se l'opzione esiste gia' (cron e
+	// "Controlla adesso" insieme non importano due volte). Lock scaduto dopo 10 min.
+	$lock = (int) get_option('ncbb_lock', 0);
+	if ($lock && $lock < time() - 10 * MINUTE_IN_SECONDS) {
+		delete_option('ncbb_lock');
+	}
+	if (!add_option('ncbb_lock', time(), '', 'no')) {
 		return 'Controllo gia\' in corso.';
 	}
-	set_transient('ncbb_lock', 1, 10 * MINUTE_IN_SECONDS);
 	try {
 		return ncbb_controlla_coda_interno();
 	} finally {
-		delete_transient('ncbb_lock');
+		delete_option('ncbb_lock');
 	}
+}
+
+// Registro degli import salvato SUBITO (anche a meta' giro): se il giro si
+// interrompe, un articolo gia' importato non viene mai reimportato.
+function ncbb_segna($id, $valore) {
+	$importati = get_option('ncbb_importati', array());
+	if (!is_array($importati)) {
+		$importati = array();
+	}
+	$importati[$id] = $valore;
+	update_option('ncbb_importati', array_slice($importati, -200, null, true), false);
 }
 
 function ncbb_controlla_coda_interno() {
@@ -148,30 +164,51 @@ function ncbb_controlla_coda_interno() {
 	});
 	foreach ($articoli as $a) {
 		$id = isset($a['id']) ? sanitize_key($a['id']) : '';
-		if ($id === '' || isset($importati[$id])) {
+		if ($id === '') {
 			continue;
 		}
-		$creato = strtotime(($a['creato_gmt'] ?? '') . ' UTC');
+		if (isset($importati[$id])) {
+			// 'in-corso' = un giro precedente si e' interrotto durante l'import:
+			// NON si riprova da soli (potrebbe esserci un post a meta'), si avvisa.
+			if ($importati[$id] === 'in-corso') {
+				ncbb_segna($id, 'interrotto');
+				ncbb_log("ATTENZIONE $id: import interrotto in un giro precedente. Controlla gli articoli programmati; non verra' ritentato.");
+				ncbb_avvisa('interrotto-' . $id, 'import interrotto', "L'import di \"" . ($a['titolo'] ?? $id) . "\" si e' interrotto. Controlla tra gli articoli programmati/bozze: potrebbe esserci un post incompleto. Non verra' ritentato in automatico.");
+			}
+			continue;
+		}
+		$creato = empty($a['creato_gmt']) ? 0 : strtotime($a['creato_gmt'] . ' UTC');
 		if (!$creato || $creato < time() - NCBB_MAX_AGE) {
-			$importati[$id] = 'scaduto';
-			ncbb_log("Saltato $id: in coda da piu' di 14 giorni.");
+			ncbb_segna($id, 'scaduto');
+			ncbb_log("Saltato $id: in coda da piu' di 14 giorni (o senza data).");
 			continue;
 		}
-		$esistente = get_page_by_path(sanitize_title($a['slug'] ?? ''), OBJECT, 'post');
+		$esistente = get_page_by_path(sanitize_title($a['slug'] ?? ''), OBJECT, array('post'));
 		if ($esistente) {
-			$importati[$id] = (int) $esistente->ID;
+			ncbb_segna($id, (int) $esistente->ID);
 			ncbb_log("Saltato $id: esiste gia' un articolo con lo stesso indirizzo (post {$esistente->ID}).");
+			ncbb_avvisa('esiste-' . $id, 'articolo non importato (indirizzo gia\' usato)', "\"" . ($a['titolo'] ?? $id) . "\" non e' stato importato: esiste gia' un articolo con lo stesso indirizzo (post {$esistente->ID}).");
 			continue;
 		}
+		ncbb_segna($id, 'in-corso');
 		$esito = ncbb_importa($a, $ultima_uscita);
 		if (is_wp_error($esito)) {
+			// nessun post creato: si puo' ritentare al prossimo giro
+			$importati_ora = get_option('ncbb_importati', array());
+			unset($importati_ora[$id]);
+			update_option('ncbb_importati', $importati_ora, false);
 			ncbb_log("ERRORE import $id: " . $esito->get_error_message());
-			ncbb_avvisa('import-' . $id, 'articolo non importato', "L'articolo \"" . ($a['titolo'] ?? $id) . '" non e\' stato importato: ' . $esito->get_error_message());
-			continue; // ritenta al prossimo giro
+			ncbb_avvisa('import-' . $id, 'articolo non importato', "L'articolo \"" . ($a['titolo'] ?? $id) . '" non e\' stato importato: ' . $esito->get_error_message() . ' (ritento ogni ora)');
+			continue;
 		}
-		$importati[$id] = $esito['post_id'];
+		ncbb_segna($id, $esito['post_id']);
 		$ultima_uscita = $esito['uscita'];
 		$nuovi++;
+		if ($esito['bozza']) {
+			ncbb_log(sprintf('ATTENZIONE: "%s" -> post %d lasciato in BOZZA: il testo non risulta salvato nei campi del template.', $a['titolo'] ?? $id, $esito['post_id']));
+			ncbb_avvisa('bozza-' . $id, 'articolo lasciato in bozza', "\"" . ($a['titolo'] ?? $id) . "\" e' stato creato ma il testo non risulta salvato: l'ho lasciato in BOZZA (post {$esito['post_id']}), non uscira' da solo.");
+			continue;
+		}
 		ncbb_log(sprintf(
 			'Importato "%s" -> post %d, programmato per %s%s',
 			$a['titolo'] ?? $id,
@@ -180,7 +217,6 @@ function ncbb_controlla_coda_interno() {
 			$esito['immagine'] ? '' : ' (immagine di riserva)'
 		));
 	}
-	update_option('ncbb_importati', array_slice($importati, -200, null, true), false);
 	return $nuovi ? "Importati $nuovi articoli." : 'Nessun articolo nuovo in coda.';
 }
 
@@ -236,10 +272,23 @@ function ncbb_importa($a, $dopo) {
 	), $post_id);
 	update_field(ncbb_acf_chiave('estratto', $post_id), sanitize_text_field($a['estratto'] ?? ''), $post_id);
 
-	$immagine = ncbb_immagine($a, $post_id);
-	set_post_thumbnail($post_id, $immagine ? $immagine : NCBB_FALLBACK_MEDIA);
+	// Controllo: se il testo non risulta salvato, il post NON deve uscire vuoto.
+	$bozza = false;
+	$salvato = function_exists('get_field') ? get_field('titoli', $post_id) : null;
+	if (!is_array($salvato) || trim((string) ($salvato['testo'] ?? '')) === '') {
+		wp_update_post(array('ID' => $post_id, 'post_status' => 'draft'));
+		$bozza = true;
+	}
 
-	return array('post_id' => (int) $post_id, 'uscita' => $uscita, 'immagine' => (bool) $immagine);
+	// Prima l'immagine di riserva, poi quella vera: se il download si pianta,
+	// il post ha comunque un'immagine.
+	set_post_thumbnail($post_id, NCBB_FALLBACK_MEDIA);
+	$immagine = ncbb_immagine($a, $post_id);
+	if ($immagine) {
+		set_post_thumbnail($post_id, $immagine);
+	}
+
+	return array('post_id' => (int) $post_id, 'uscita' => $uscita, 'immagine' => (bool) $immagine, 'bozza' => $bozza);
 }
 
 // Chiave ACF del campo (per nome) tra i gruppi di campi che valgono per questo

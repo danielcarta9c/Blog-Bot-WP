@@ -419,7 +419,7 @@ function validaProposta(input, ctx, posts) {
   const slug = shortenSlug(slugify(input.slug || focusKeyword), 60);
   const parole = focusKeyword.split(/\s+/).filter(Boolean).length;
   if (!title || !focusKeyword || !slug) return { errore: "proposta incompleta" };
-  if (parole < 2 || parole > 5) return { errore: `focus keyword "${focusKeyword}" di ${parole} parole (servono 2-4)` };
+  if (parole < 2 || parole > 4) return { errore: `focus keyword "${focusKeyword}" di ${parole} parole (servono 2-4)` };
   const topic = { slug, focusKeyword, title, angle: (input.angle || "").trim() };
   const usati = (ctx.state && ctx.state.usati) || {};
   if (slug in usati) return { errore: `slug "${slug}" gia' usato` };
@@ -868,7 +868,13 @@ function parseArticle(message, related = []) {
   if (slug.length < 10 && focusKw) {
     slug = focusKw.toLowerCase().replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-").substring(0, 60);
   }
-  slug = shortenSlug(slug, 60); // URL corta (Rank Math preferisce slug brevi)
+  // URL corta (Rank Math preferisce slug brevi) e solo [a-z0-9-]: lo slug finisce
+  // anche nell'id del pacchetto e nel nome dell'immagine (regex del plugin).
+  slug = shortenSlug(
+    slug.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""),
+    60
+  );
 
   const ctaHtml = '<a href="https://nove-c.com/soluzioni/conto-termico-3-0-incentivi-fino-al-65-senza-anticipo/" style="font-weight:bold;">Contatta Nove C per una verifica di ammissibilita gratuita e scopri quanto puoi risparmiare con il Conto Termico 3.0</a>';
 
