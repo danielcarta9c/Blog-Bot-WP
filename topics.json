@@ -7,6 +7,10 @@
     "'slug' e' la CHIAVE della rotazione tracciata (stato in ops/rotation-state.json): NON rinominarlo su un topic gia' pubblicato o si perde la traccia (verrebbe ripubblicato). Aggiungere/riordinare topic e' invece sicuro.",
     "TAGLIO EDITORIALE: il blog SUPPORTA LA VENDITA di Nove C, non e' divulgazione neutra. L'angle deve puntare su leve concrete (risparmio in euro, valore dell'immobile, urgenza di normativa/incentivi) e portare il lettore al contatto, restando tecnicamente corretto: niente allarmismo gratuito ne' promesse false."
   ],
+  "contatti": {
+    "_leggimi": "Numero WhatsApp di Nove C per le CTA negli articoli (es. +39 333 1234567). Se e' compilato, ogni articolo ha un invito a scrivere su WhatsApp a meta' testo e nella chiamata finale, con messaggio gia' pronto che cita l'articolo. Vuoto = niente CTA WhatsApp.",
+    "whatsapp": "+39 379 123 7739"
+  },
   "trend": {
     "_leggimi": "Quando i 'topics' qui sotto sono finiti, il bot NON ripubblica gli argomenti vecchi (creava doppioni): cerca le notizie degli ultimi 'giorni' con queste 'query' e Claude propone un argomento nuovo, agganciato all'attualita'. Puoi cambiare le query (temi da monitorare) e i giorni. I 'topics' in lista hanno sempre la precedenza: aggiungine uno per decidere tu l'argomento di una settimana.",
     "giorni": 14,
