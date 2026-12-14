@@ -1,0 +1,42 @@
+Sito non leggibile da GitHub (errore di rete (fetch failed)): uso l'ultima lista nota (23 articoli, aggiornata 2026-12-09).
+Lista topics.json esaurita: cerco un argomento nelle notizie recenti (trend).
+Trend: 53 notizie degli ultimi 14 giorni
+Trend: proposto "Bollette Gas da Record questo Inverno: Come Uscirne con la Pompa di Calore" (keyword: bollette gas inverno 2026) - Le notizie di questa settimana documentano bollette invernali da record (fino a 2.840 €/anno per luce+gas, riscaldamento +50% rispetto all'anno scorso): è il momento di maggiore attenzione del pubblico al tema energetico, e nessun articolo già pubblicato affronta direttamente lo shock bollette come leva d'ingresso verso la sostituzione della caldaia.
+  fonte: Conto termico 3.0: rimborsi fino al 65% per il riscaldamento più efficiente - la Repubblica -> https://www.repubblica.it/green-and-blue/2026/12/08/news/conto_termico_30_rimborsi_fino_al_65_per_il_riscaldamento_piu_efficiente-425778829/
+  fonte: Conto Termico 3.0: è ancora aperto e quanto si prende -> https://www.ecoseven.net/energia/conto-termico-3-0-aperto/
+  fonte: Gas, bollette da record: si può arrivare fino a 2.838 euro tra luce e riscaldamento · Quotidiano Nazionale -> https://www.quotidiano.net/economia/gas-bollette-da-record-si-puo-arrivare-fino-a-2838-euro-tra-luce-e-riscaldamento-jrj9yhlw
+  fonte: Un inverno da record: bollette di luce e gas più care di 1.148 euro · Quotidiano Nazionale -> https://www.quotidiano.net/economia/bollette-luce-gas-kc0dbxt1
+  fonte: Bollette luce e gas, quanto costeranno nell'inverno 2026: gli aumenti previsti -> https://www.lacnews24.it/economia-e-lavoro/bollette-inverno-da-record-per-le-famiglie-gas-in-aumento-del-71-la-spesa-puo-arrivare-a-2840-euro-u2bzkw41
+Template: comparison
+Brave Search: ok
+Articoli correlati (candidati link interni): 5
+  - Sconto in Fattura Pompa di Calore: Cosa Paga Davvero il Cliente -> https://nove-c.com/blog/sconto-in-fattura-pompa-di-calore/
+  - Pompa di Calore in Condominio: Sostituire la Caldaia Centralizzata -> https://nove-c.com/blog/pompa-di-calore-condominio/
+  - Aggiungere la Pompa di Calore alla Caldaia? Perché Conviene Sostituirla -> https://nove-c.com/blog/pompa-di-calore-e-caldaia/
+  - La Pompa di Calore che Raffresca Casa d’Estate: Come Funziona -> https://nove-c.com/blog/pompa-di-calore-raffrescamento/
+  - Pompa di Calore: Tutte le Obiezioni Smantellate, Guida Essenziale -> https://nove-c.com/blog/obiezioni-pompa-di-calore-guida-essenziale/
+Claude: articolo generato
+Diagnostica SEO: {"wordCount":1960,"h2Count":7,"kwCount":11,"kwInFirst":true,"kwInH2":true,"kwDensity":"0.56","extLinks":2,"intLinks":3,"relatedAvailable":5,"relatedUsed":3,"slugLen":41,"maxParaWords":99,"ctaWhatsapp":true,"powerWordInTitle":true,"warnings":[]}
+VERIFICA REGOLE SEO (pre-publish):
+  [OK] Titolo SEO inizia con la focus keyword
+  [OK] Titolo SEO contiene una power word (Rank Math IT)
+  [OK] Focus keyword nella meta description
+  [OK] Focus keyword nei primi 200 caratteri
+  [OK] Focus keyword in almeno un H2
+  [OK] Densita' focus keyword 0.5-2.5%
+  [OK] Lunghezza articolo >= 1500 parole
+  [OK] Almeno 4 H2
+  [OK] Slug <= 60 caratteri
+  [OK] Almeno 1 link esterno
+  [OK] Almeno 1 link interno
+  [OK] Almeno 2 link interni ad articoli correlati reali (usati 3/5)
+  [OK] Paragrafi brevi (piu' lungo: 99 parole, max 120)
+  [OK] CTA WhatsApp nel testo (numero in topics.json -> contatti)
+REGOLE: 14/14 ok - tutto a posto
+Brief immagine: Interno di una casa moderna e accogliente in una sera d'inverno: soggiorno caldo con divano, coperte, luce soffusa e finestre che mostrano il buio e il freddo fuori. L'atmosfera trasmette comfort domestico e serenità, in netto contrasto con i rincari in bolletta che colpiscono chi riscalda ancora a gas.
+Immagine in evidenza generata con gpt-image-2.6-flare: ops/queue/img/20261214-bollette-gas-inverno-2026-pompa-di-calore.jpg (203 KB)
+Articolo in coda: 20261214-bollette-gas-inverno-2026-pompa-di-calore (uscita prevista 2026-12-15T09:00:00 UTC). Il plugin del sito lo crea come programmato entro un'ora.
+Registro storico aggiornato: ops/articles.csv
+Rotazione: "bollette-gas-inverno-pompa-di-calore" segnato come usato.
+
+Fatto. Entro un'ora lo trovi in WordPress tra gli articoli programmati (Strumenti -> Blog Bot per lo stato).
