@@ -1,8 +1,14 @@
 {
   "_leggimi": "Ultima lista nota degli articoli del blog (per anti-doppioni e link interni). Gestita dallo script: si aggiorna quando il sito risponde e a ogni articolo messo in coda. Non serve toccarla.",
-  "aggiornato": "2026-12-14",
+  "aggiornato": "2026-12-20",
   "fonte": "ricostruita dai log dei run",
   "posts": [
+    {
+      "title": "Ecobonus 2027: il Tetto Unico da 96.000 € Cambia i Piani per Chi Vuole Installare la Pompa di Calore",
+      "link": "https://nove-c.com/blog/ecobonus-2027-tetto-unico/",
+      "slug": "ecobonus-2027-tetto-unico",
+      "date": "2026-12-21T09:00:00"
+    },
     {
       "title": "Bollette Gas da Record questo Inverno: Come Uscirne con la Pompa di Calore",
       "link": "https://nove-c.com/blog/bollette-gas-inverno-2026-pompa-di-calore/",
