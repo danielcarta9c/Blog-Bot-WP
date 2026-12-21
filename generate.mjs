@@ -334,6 +334,104 @@ async function braveWeb(q, extra) {
   }));
 }
 
+// ---------------------------------------------------------------------------
+// Link esterni autorevoli: SOLO verso i siti in topics.json -> fonti_esterne
+// (istituzioni, riviste tecniche come Ingenio, testate nazionali). Mai verso
+// concorrenti. Gli URL candidati vengono da Brave (pagine che esistono
+// davvero); dopo la scrittura ogni link esterno fuori elenco viene tolto
+// (resta il testo) e quelli non trovati da Brave vengono aperti dal runner:
+// se non rispondono si tolgono. Un link rotto fa piu' danno di nessun link.
+// ---------------------------------------------------------------------------
+const FONTI_ESTERNE_DEFAULT = ["gse.it", "gov.it", "enea.it", "arera.it", "gazzettaufficiale.it", "normattiva.it", "europa.eu"];
+
+function dominiFontiEsterne() {
+  try {
+    const f = JSON.parse(readFileSync(TOPICS_PATH, "utf8")).fonti_esterne || {};
+    const d = [...(f.istituzionali || []), ...(f.settore || []), ...(f.testate || [])]
+      .map((x) => String(x).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, ""))
+      .filter(Boolean);
+    return d.length ? [...new Set(d)] : FONTI_ESTERNE_DEFAULT;
+  } catch {
+    return FONTI_ESTERNE_DEFAULT;
+  }
+}
+
+function fonteAmmessa(url, domini) {
+  let host;
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  return domini.some((d) => host === d || host.endsWith("." + d));
+}
+
+// Pagine dei siti ammessi pertinenti al tema: due ricerche Brave (senza
+// limite di data: le schede GSE/ENEA sono evergreen) + i risultati gia' in
+// mano (ricerca di contesto, notizie). Non bloccante.
+async function cercaFontiEsterne(topic, gia, domini) {
+  const visti = new Set();
+  const fonti = [];
+  const aggiungi = (r) => {
+    if (!r || !r.url || visti.has(r.url) || !fonteAmmessa(r.url, domini)) return;
+    visti.add(r.url);
+    fonti.push({ titolo: (r.titolo || r.title || "").replace(/<[^>]+>/g, "").slice(0, 140), url: r.url });
+  };
+  for (const r of gia) aggiungi(r);
+  for (const q of [topic.focusKeyword, `${topic.focusKeyword} normativa incentivi`]) {
+    try {
+      for (const r of await braveWeb(q, { count: "20" })) aggiungi(r);
+    } catch (e) {
+      console.log(`Fonti esterne: ricerca "${q}" fallita (${e.message.slice(0, 120)})`);
+    }
+    await sleep(1100); // piani base Brave: 1 richiesta al secondo
+  }
+  return fonti.slice(0, 10);
+}
+
+async function urlRisponde(url) {
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      redirect: "follow",
+      signal: AbortSignal.timeout(10000),
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; NoveCBlogBot/1.0)", "Accept": "text/html,*/*" }
+    });
+    try { await res.body?.cancel(); } catch {}
+    return res.status < 400;
+  } catch {
+    return false;
+  }
+}
+
+// Pulisce i link esterni scritti da Claude. Restano: nove-c.com, wa.me e i
+// link a siti ammessi che Brave ha trovato o che rispondono. Ai link esterni
+// tenuti aggiunge l'apertura in una nuova scheda (restano dofollow).
+async function verificaLinkEsterni(html, candidati, domini) {
+  const noti = new Set(candidati.map((c) => c.url));
+  const tenuti = [];
+  const tolti = [];
+  const re = /<a\s[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const decisioni = new Map();
+  for (const m of html.matchAll(re)) {
+    const url = m[1];
+    if (decisioni.has(url)) continue;
+    let host = "";
+    try { host = new URL(url).hostname.toLowerCase(); } catch {}
+    if (host === "nove-c.com" || host.endsWith(".nove-c.com") || host === "wa.me") { decisioni.set(url, "interno"); continue; }
+    if (!fonteAmmessa(url, domini)) { decisioni.set(url, "fuori elenco"); continue; }
+    if (noti.has(url)) { decisioni.set(url, "ok"); continue; }
+    decisioni.set(url, (await urlRisponde(url)) ? "ok" : "non risponde");
+  }
+  const out = html.replace(re, (tag, url, testo) => {
+    const d = decisioni.get(url);
+    if (d === "interno") return tag;
+    if (d === "ok") {
+      tenuti.push(url);
+      return `<a href="${url}" target="_blank" rel="noopener">${testo}</a>`;
+    }
+    tolti.push(`${url} (${d})`);
+    return testo;
+  });
+  return { html: out, tenuti, tolti };
+}
+
 async function cercaNotizie(cfg) {
   const giorni = Number(cfg.giorni) || 14;
   const query = Array.isArray(cfg.query) && cfg.query.length ? cfg.query : TREND_QUERY_DEFAULT;
@@ -680,8 +778,15 @@ function pickRelatedPosts(posts, topic) {
 // ---------------------------------------------------------------------------
 // NODO: "Message a model" — generazione articolo con Claude
 // ---------------------------------------------------------------------------
-function buildPrompt(ctx, braveResults, related = []) {
+function buildPrompt(ctx, braveResults, related = [], fonti = []) {
   const t = ctx.topic;
+  // Link esterni: se ci sono pagine reali dei siti ammessi, si sceglie SOLO
+  // da li'; altrimenti solo pagine istituzionali certe (il sistema toglie poi
+  // quelle che non si aprono).
+  const externalLinksRule = fonti.length >= 2
+    ? `- LINK ESTERNI OBBLIGATORI: inserisci 2-4 link esterni a fonti autorevoli scegliendo SOLO tra queste pagine reali (istituzioni, riviste tecniche di settore, testate nazionali). Usa l'URL ESATTO cosi' com'e', NON inventare altri URL esterni e NON linkare altri siti (i link esterni non in elenco vengono tolti). Metti ogni link dove sostiene un dato o una norma citata, con un testo ancora naturale e descrittivo (mai "clicca qui"); preferisci le pagine istituzionali per norme e incentivi. Formato <a href="URL">testo ancora</a>, SENZA rel="nofollow". Se una pagina non e' pertinente al punto, non usarla:
+${fonti.map((f) => `  * "${f.titolo}" -> ${f.url}`).join("\n")}`
+    : `- LINK ESTERNI OBBLIGATORI: inserisci almeno 2 link esterni dofollow a pagine istituzionali che conosci con CERTEZZA (GSE, ministeri .gov.it, ENEA, ARERA, Gazzetta Ufficiale): niente siti di aziende o installatori, e preferisci la pagina specifica alla home solo se sei sicuro che esista (i link che non si aprono vengono tolti). Usa <a href="URL">testo ancora</a> (SENZA rel="nofollow"). Esempio: <a href="https://www.gse.it/servizi-per-te/conto-termico">portale Conto Termico del GSE</a>`;
   // B2: se abbiamo articoli correlati reali, i link interni si scelgono da li'
   // (2-3 contestuali nel corpo); altrimenti restano i 2 link fissi storici.
   const internalLinksRule = related.length >= 2
@@ -704,10 +809,10 @@ Tono: ${ctx.template.tone}
 Ricerca Brave (usa SOLO per contesto aggiornato, NON copiare):
 ${JSON.stringify(braveResults)}
 ${t.notizie && t.notizie.length && t.origine !== "trend" ? `
-NOTIZIE DEGLI ULTIMI GIORNI sul tema (attualita'). Se una e' davvero pertinente, AGGANCIALA: apri l'articolo con la novita' (e' il motivo per cui il lettore clicca ADESSO) e linka la fonte come uno dei link esterni. I fatti sulla novita' (date, importi, scadenze) vanno presi SOLO da qui: se un dettaglio non c'e', NON inventarlo. Se nessuna notizia e' pertinente, ignorale e scrivi l'articolo normalmente.
+NOTIZIE DEGLI ULTIMI GIORNI sul tema (attualita'). Se una e' davvero pertinente, AGGANCIALA: apri l'articolo con la novita' (e' il motivo per cui il lettore clicca ADESSO) e, se il suo sito e' tra le fonti esterne ammesse, linkala come uno dei link esterni. I fatti sulla novita' (date, importi, scadenze) vanno presi SOLO da qui: se un dettaglio non c'e', NON inventarlo. Se nessuna notizia e' pertinente, ignorale e scrivi l'articolo normalmente.
 ${JSON.stringify(t.notizie)}
 ` : ""}${t.notizie && t.notizie.length && t.origine === "trend" ? `
-NOTIZIE DI ATTUALITA' da cui nasce questo articolo (ultime settimane). I fatti sulla novita' (date, importi, percentuali, scadenze, nomi di provvedimenti) vanno presi SOLO da qui o dalla ricerca sopra; linka la fonte principale come uno dei link esterni; se un dettaglio non c'e', NON inventarlo e resta generico. Apri l'articolo agganciando la novita': e' il motivo per cui il lettore clicca ADESSO.
+NOTIZIE DI ATTUALITA' da cui nasce questo articolo (ultime settimane). I fatti sulla novita' (date, importi, percentuali, scadenze, nomi di provvedimenti) vanno presi SOLO da qui o dalla ricerca sopra; se il sito della fonte principale e' tra le fonti esterne ammesse, linkala come uno dei link esterni; se un dettaglio non c'e', NON inventarlo e resta generico. Apri l'articolo agganciando la novita': e' il motivo per cui il lettore clicca ADESSO.
 ${JSON.stringify(t.notizie)}
 ` : ""}
 Scrivi un articolo di 1500-2000 parole in HTML puro (solo tag ammessi: p, h2, strong, em, ul, li, a). Negli attributi HTML usa pure le normali virgolette doppie (es: <a href="https://url">): l'output passa da un tool strutturato, quindi non ci sono problemi di escaping.
@@ -720,9 +825,10 @@ Requisiti SEO TASSATIVI:
 - DENSITA FOCUS KEYWORD: la focus keyword esatta deve comparire almeno 16-22 volte nel testo (target circa 1.0-1.5%). Ripetila naturalmente in ogni sezione (intro, ogni H2, FAQ, conclusione). Questo e CRITICO per il punteggio Rank Math: non scendere sotto le 16 occorrenze.
 - Almeno 4 H2 distinte
 - 1 H2 "Domande frequenti" con 4-5 Q&A in <p><strong>...</strong></p>
-- LINK ESTERNI OBBLIGATORI: inserisci almeno 2 link esterni dofollow a fonti istituzionali autorevoli. Usa <a href="URL">testo ancora</a> (SENZA rel="nofollow"). Fonti consigliate: https://www.gse.it (Portale GSE Conto Termico), https://www.mase.gov.it (Ministero Ambiente), https://www.gazzettaufficiale.it (Gazzetta Ufficiale per D.M.). Esempio: <a href="https://www.gse.it/servizi-per-te/conto-termico">portale Conto Termico del GSE</a>
+${externalLinksRule}
 ${internalLinksRule}
 - CTA finale con riferimento a Nove C Ingegneria ESCo certificata e link alla pagina servizio
+- WHATSAPP: NON scrivere tu inviti a scrivere su WhatsApp nel testo (ne' in grassetto ne' come link): i link WhatsApp cliccabili li aggiunge il sistema, a meta' articolo e in chiusura. Per il contatto nel testo usa il link alla pagina servizio.
 - Cita le fonti normative PERTINENTI all'argomento: per pompe di calore/termico il D.M. 7 agosto 2025 (Conto Termico 3.0) e lo stato del Portaltermico GSE; per fotovoltaico/autoconsumo/CER i provvedimenti GSE pertinenti. Non forzare riferimenti non attinenti al tema.
 - NON citare anni precedenti all'anno corrente come "attuali"
 - ANNO NEI TITOLI E NELLO SLUG: NON aggiungere l'anno corrente al titolo, al titolo SEO, alla meta description o allo slug, A MENO CHE l'anno non sia gia' nel Titolo H1 proposto qui sopra. Essere aggiornati vale per i CONTENUTI (normativa, cifre, riferimenti), non per l'etichetta dell'anno: "Guida ${ctx.year}" ripetuto su ogni articolo del blog e' un pattern da evitare.
@@ -832,6 +938,16 @@ function hasPowerWord(s) {
     return new RegExp(`(^|[^\\p{L}])${esc}([^\\p{L}]|$)`, "iu").test(l);
   });
 }
+// Rende cliccabile ogni <strong> che nomina WhatsApp e non sta gia' dentro
+// un link: Claude a volte chiude con "<strong>Scrivici su WhatsApp</strong>"
+// come testo puro, che sul sito sembra un link ma non lo e'.
+function linkifyWhatsappMentions(html, aWa) {
+  return html.replace(/<strong>([^<]*whats\s?app[^<]*)<\/strong>/gi, (m, txt, off) => {
+    const before = html.slice(0, off);
+    const aperto = before.lastIndexOf("<a ") > before.lastIndexOf("</a>");
+    return aperto ? m : `${aWa}<strong>${txt}</strong></a>`;
+  });
+}
 function capFirst(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
@@ -911,18 +1027,29 @@ function parseArticle(message, related = []) {
   let ctaHtml = '<a href="https://nove-c.com/soluzioni/conto-termico-3-0-incentivi-fino-al-65-senza-anticipo/" style="font-weight:bold;">Contatta Nove C per una verifica di ammissibilita gratuita e scopri quanto puoi risparmiare con il Conto Termico 3.0</a>';
 
   // CTA WhatsApp (lead): a meta' articolo, prima del terzo H2, una frase di
-  // aggancio sul tema + link wa.me con messaggio precompilato; e anche nella
-  // CTA finale. Solo se il numero e' impostato in topics.json -> contatti.
+  // aggancio sul tema TUTTA cliccabile (link wa.me con messaggio precompilato);
+  // e una chiusura cliccabile in fondo al corpo, perche' il template del sito
+  // (single-blog-nuovo.php) NON mostra il campo ACF della CTA: quel link non
+  // si vedeva. Rete di sicurezza: se Claude ha scritto comunque un "WhatsApp"
+  // in grassetto senza link (bug visto dal PM, dic 2026), lo rende cliccabile.
+  // Solo se il numero e' impostato in topics.json -> contatti.
   // Inserita DOPO la diagnostica: le metriche SEO restano quelle del testo.
   const wa = whatsappLink(capFirst((parsed.h1 || "").trim()));
   let ctaWhatsapp = false;
   if (wa) {
+    const aWa = `<a href="${wa}" target="_blank" rel="nofollow noopener">`;
+    html = linkifyWhatsappMentions(html, aWa);
     const gancio = (parsed.cta_whatsapp || "Hai un dubbio sul tuo caso?").replace(/<[^>]+>/g, "").trim();
-    const box = `<p><strong>${gancio}</strong> <a href="${wa}" target="_blank" rel="nofollow noopener">Scrivici su WhatsApp</a>: ti risponde un tecnico di Nove C.</p>`;
+    const box = `<p>${aWa}<strong>${gancio} Scrivici su WhatsApp</strong></a>: ti risponde un tecnico di Nove C.</p>`;
     const h2 = [...html.matchAll(/<h2[\s>]/gi)];
     const at = h2.length >= 3 ? h2[2].index : (h2.length ? h2[h2.length - 1].index : html.length);
     html = html.slice(0, at) + box + html.slice(at);
-    ctaHtml += `<br><a href="${wa}" target="_blank" rel="nofollow noopener">Oppure scrivici subito su WhatsApp</a>`;
+    // Chiusura: solo se l'ultima sezione non ha gia' un link WhatsApp.
+    const lastH2 = [...html.matchAll(/<h2[\s>]/gi)].pop();
+    if (!html.slice(lastH2 ? lastH2.index : 0).includes("https://wa.me/")) {
+      html += `<p>${aWa}<strong>Scrivici su WhatsApp</strong></a>: un tecnico di Nove C guarda il tuo caso e ti risponde, senza impegno.</p>`;
+    }
+    ctaHtml += `<br>${aWa}Oppure scrivici subito su WhatsApp</a>`;
     ctaWhatsapp = true;
   }
 
@@ -954,7 +1081,7 @@ function parseArticle(message, related = []) {
         h2Count < 4 ? "H2 insufficienti: " + h2Count : null,
         !kwInFirst ? "FK assente nei primi 200 char" : null,
         (parseFloat(kwDensity) < 0.5 || parseFloat(kwDensity) > 2.5) ? "Densita: " + kwDensity + "%" : null,
-        extLinks < 1 ? "No link esterni" : null,
+        extLinks < 2 ? "Link esterni autorevoli: " + extLinks : null,
         intLinks < 1 ? "No link interni" : null,
         related.length >= 2 && relatedUsed < 2 ? "Link correlati usati: " + relatedUsed + "/" + related.length : null,
         maxParaWords > 120 ? "Paragrafo troppo lungo: " + maxParaWords + " parole" : null
@@ -985,7 +1112,7 @@ function verifyArticle(article) {
     ["Lunghezza articolo >= 1500 parole", d.wordCount >= 1500],
     ["Almeno 4 H2", d.h2Count >= 4],
     ["Slug <= 60 caratteri", d.slugLen <= 60],
-    ["Almeno 1 link esterno", d.extLinks >= 1],
+    ["Almeno 2 link esterni a fonti autorevoli", d.extLinks >= 2],
     ["Almeno 1 link interno", d.intLinks >= 1],
     // B2: solo quando abbiamo proposto articoli correlati reali (>=2), pretendi
     // che almeno 2 siano stati linkati; in fallback il check non compare.
@@ -1207,8 +1334,27 @@ async function main() {
     console.log("Articoli correlati: candidati insufficienti -> fallback sui 2 link interni fissi");
   }
 
-  const message = await callClaude(buildPrompt(ctx, braveResults, related));
+  // Link esterni autorevoli: pagine reali dei siti in topics.json -> fonti_esterne.
+  const domini = dominiFontiEsterne();
+  const braveList = ((braveResults && braveResults.web && braveResults.web.results) || [])
+    .map((r) => ({ titolo: decodeEntities(r.title || ""), url: r.url }));
+  let fonti = [];
+  try {
+    fonti = await cercaFontiEsterne(ctx.topic, [...braveList, ...(ctx.topic.notizie || [])], domini);
+  } catch (e) {
+    console.log(`Fonti esterne: ricerca saltata (${e.message.slice(0, 120)})`);
+  }
+  console.log(`Fonti esterne ammesse trovate: ${fonti.length}`);
+  for (const f of fonti) console.log(`  - ${f.titolo} -> ${f.url}`);
+
+  const message = await callClaude(buildPrompt(ctx, braveResults, related, fonti));
   console.log("Claude: articolo generato");
+
+  const inp = toolInput(message, TOOL_ARTICOLO.name);
+  const link = await verificaLinkEsterni(inp.content_html || "", fonti, domini);
+  inp.content_html = link.html;
+  console.log(`Link esterni tenuti: ${link.tenuti.length}${link.tenuti.length ? " -> " + link.tenuti.join(", ") : ""}`);
+  if (link.tolti.length) console.log(`Link esterni tolti (resta il testo): ${link.tolti.join(", ")}`);
 
   const article = parseArticle(message, related);
   console.log("Diagnostica SEO:", JSON.stringify(article.diagnostics));

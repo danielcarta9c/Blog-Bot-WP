@@ -34,6 +34,15 @@
   `OPENAI_IMAGE_MODEL`); `gpt-image-1` è stato spento il 23/10/2026.
 - **Cron**: domenica 17:00 UTC (prima lunedì 02:00), così il WP-Cron del sito
   ha la notte per importare. Uscita invariata: lunedì 09:00 UTC.
+- **WhatsApp cliccabile** (PR #42): il template del sito NON mostra il campo
+  ACF `testo_call_to_action`, quindi la chiusura WhatsApp va in fondo al
+  corpo; ogni `<strong>` che nomina WhatsApp senza link viene linkato.
+- **Link esterni autorevoli** (PR #42): solo verso i siti in `topics.json` ->
+  `fonti_esterne` (istituzioni, riviste di settore tipo Ingenio, testate).
+  Brave cerca pagine reali su quei siti, Claude sceglie SOLO da li';
+  `verificaLinkEsterni()` toglie i link fuori elenco e quelli che non si aprono
+  (resta il testo). Mai concorrenti. Verificatore: almeno 2 link esterni.
+- `git push` dal proxy della sessione ora FUNZIONA (dic 2026).
 - Le sezioni sotto su retry anti-bot, REST, `createDraft` ecc. sono storia.
 
 ## 1. Stato attuale (dove siamo)
