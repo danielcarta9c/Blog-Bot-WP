@@ -43,6 +43,15 @@
   `verificaLinkEsterni()` toglie i link fuori elenco e quelli che non si aprono
   (resta il testo). Mai concorrenti. Verificatore: almeno 2 link esterni.
 - `git push` dal proxy della sessione ora FUNZIONA (dic 2026).
+- **Google + assistenti AI** (dic 2026, PM): articoli 900-1400 parole, keyword
+  6-10 volte (NON piu' 16-22 per Rank Math: era testo gonfiato), box "In breve"
+  in apertura (campo `in_breve`), H2 a domanda, FAQ strutturate (campo `faq`,
+  impaginate dallo script + FAQPage dal plugin), blocco Fonti/autore/data in
+  fondo. Regole Conto Termico SOLO da `regole-incentivi.md` (curata, da far
+  rivedere al PM): Claude non le improvvisa piu'. Plugin 1.1.0: `<title>` sugli
+  articoli (il template `single-blog-nuovo.php` non lo stampava: Google non
+  vedeva il titolo SEO) + `/llms.txt`. Il punteggio Rank Math scendera' un po':
+  scelta voluta.
 - Le sezioni sotto su retry anti-bot, REST, `createDraft` ecc. sono storia.
 
 ## 1. Stato attuale (dove siamo)

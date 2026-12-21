@@ -344,6 +344,22 @@ async function braveWeb(q, extra) {
 // ---------------------------------------------------------------------------
 const FONTI_ESTERNE_DEFAULT = ["gse.it", "gov.it", "enea.it", "arera.it", "gazzettaufficiale.it", "normattiva.it", "europa.eu"];
 
+// Scheda delle regole sugli incentivi (regole-incentivi.md, curata da Nove C):
+// Claude la usa come UNICA fonte per soglie, percentuali e tempi, cosi' gli
+// articoli non improvvisano le regole GSE a memoria.
+const REGOLE_PATH = join(ROOT, "regole-incentivi.md");
+function schedaRegole() {
+  try { return readFileSync(REGOLE_PATH, "utf8").trim(); } catch { return ""; }
+}
+
+function escHtml(s) {
+  return String(s || "").replace(/<[^>]+>/g, "").replace(/&(?!(?:[a-z]+|#\d+);)/gi, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").trim();
+}
+
+function dataIt(d = new Date()) {
+  return d.toLocaleDateString("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "long", year: "numeric" });
+}
+
 function dominiFontiEsterne() {
   try {
     const f = JSON.parse(readFileSync(TOPICS_PATH, "utf8")).fonti_esterne || {};
@@ -423,7 +439,10 @@ async function verificaLinkEsterni(html, candidati, domini) {
     const d = decisioni.get(url);
     if (d === "interno") return tag;
     if (d === "ok") {
-      tenuti.push(url);
+      if (!tenuti.some((t) => t.url === url)) {
+        const c = candidati.find((x) => x.url === url);
+        tenuti.push({ url, titolo: (c && c.titolo) || testo.replace(/<[^>]+>/g, "").trim() || url });
+      }
       return `<a href="${url}" target="_blank" rel="noopener">${testo}</a>`;
     }
     tolti.push(`${url} (${d})`);
@@ -496,7 +515,7 @@ const TOOL_ARGOMENTO = {
   input_schema: {
     type: "object",
     properties: {
-      titolo: { type: "string", description: "Titolo VISIBILE dell'articolo: naturale, accattivante, orientato al beneficio, senza anno e senza power word forzate" },
+      titolo: { type: "string", description: "Titolo VISIBILE dell'articolo: preferibilmente la DOMANDA reale che il lettore farebbe a Google o a un assistente AI (es. 'Conviene la pompa di calore con il gas a questi prezzi?'), oppure un titolo chiaro orientato al beneficio. Senza anno e senza power word forzate" },
       focus_keyword: { type: "string", description: "Frase chiave SEO di 2-4 parole, minuscola, come la cercherebbe una persona su Google" },
       slug: { type: "string", description: "Slug con la focus keyword, minuscolo con trattini, max 60 caratteri, senza anno" },
       angle: { type: "string", description: "Taglio dell'articolo in 3-6 frasi: la novita' (con i fatti presi dalle notizie), cosa cambia per privati/condomini, le leve concrete (risparmio, valore immobile, urgenza) e il ponte verso i servizi Nove C" },
@@ -815,16 +834,25 @@ ${JSON.stringify(t.notizie)}
 NOTIZIE DI ATTUALITA' da cui nasce questo articolo (ultime settimane). I fatti sulla novita' (date, importi, percentuali, scadenze, nomi di provvedimenti) vanno presi SOLO da qui o dalla ricerca sopra; se il sito della fonte principale e' tra le fonti esterne ammesse, linkala come uno dei link esterni; se un dettaglio non c'e', NON inventarlo e resta generico. Apri l'articolo agganciando la novita': e' il motivo per cui il lettore clicca ADESSO.
 ${JSON.stringify(t.notizie)}
 ` : ""}
-Scrivi un articolo di 1500-2000 parole in HTML puro (solo tag ammessi: p, h2, strong, em, ul, li, a). Negli attributi HTML usa pure le normali virgolette doppie (es: <a href="https://url">): l'output passa da un tool strutturato, quindi non ci sono problemi di escaping.
+SCHEDA REGOLE INCENTIVI (curata da Nove C). Per regole, soglie, percentuali, tempi, chi puo' accedere e come si eroga il Conto Termico 3.0 usa SOLO questa scheda: non aggiungere numeri o regole che non ci sono e non contraddirla mai. Se un dettaglio non c'e', resta generico e rimanda al GSE. Per gli altri incentivi (detrazioni, fotovoltaico, CER) usa solo dati presenti nelle fonti di questo prompt, altrimenti resta generico.
+${ctx.regole || "(scheda non disponibile: niente numeri sugli incentivi oltre a 'fino al 65% delle spese', resta generico)"}
+
+COME SCRIVERE (Google e assistenti AI premiano le risposte chiare, non i testi lunghi):
+- RISPOSTA SUBITO (campo in_breve): 2-3 frasi, max 60 parole, che rispondono DIRETTAMENTE alla domanda principale del lettore, con la focus keyword esatta e un numero concreto se disponibile. Il sistema la mette in apertura: non ripeterla nel corpo.
+- Formula le H2 come le DOMANDE reali che si pone il lettore (es. "Quanto si risparmia rispetto alla caldaia?") e apri ogni sezione rispondendo in 1-2 frasi, poi i dettagli.
+- Almeno un ESEMPIO CON I NUMERI (es. una casa tipo: costo indicativo dell'intervento, incentivo, quota a carico). Le regole dell'incentivo vengono SOLO dalla scheda; i costi di mercato dichiarali come stime indicative.
+- NIENTE testo di riempimento: niente frasi generiche, ripetizioni o introduzioni lunghe. Ogni paragrafo deve dire qualcosa di utile.
+- DOMANDE FREQUENTI (campo faq): 4-5 domande reali con risposta breve (max 60 parole ciascuna). Il sistema le impagina e le marca per Google: NON scrivere la sezione FAQ nel content_html.
+
+Scrivi un articolo di 900-1400 parole in HTML puro (solo tag ammessi: p, h2, strong, em, ul, li, a). Negli attributi HTML usa pure le normali virgolette doppie (es: <a href="https://url">): l'output passa da un tool strutturato, quindi non ci sono problemi di escaping.
 
 PARAGRAFI BREVI (importante per Rank Math): ogni <p> deve essere corto, MASSIMO 3-4 frasi e comunque MAI oltre ~110 parole. Spezza i blocchi lunghi in piu' <p> separati. I muri di testo abbassano il punteggio di leggibilita'.
 
 Requisiti SEO TASSATIVI:
-- Focus keyword ESATTA "${t.focusKeyword}" nel primo paragrafo (primi 100 caratteri)
-- Focus keyword in almeno 2 H2 su 5-6 totali
-- DENSITA FOCUS KEYWORD: la focus keyword esatta deve comparire almeno 16-22 volte nel testo (target circa 1.0-1.5%). Ripetila naturalmente in ogni sezione (intro, ogni H2, FAQ, conclusione). Questo e CRITICO per il punteggio Rank Math: non scendere sotto le 16 occorrenze.
+- Focus keyword ESATTA "${t.focusKeyword}" nel campo in_breve e nel primo paragrafo del corpo
+- Focus keyword in almeno 1 H2 su 4-6 totali
+- FOCUS KEYWORD IN MODO NATURALE: circa 6-10 volte in tutto l'articolo (apertura, almeno una H2, conclusione), solo dove suona naturale. NON ripeterla a forza: i testi gonfiati di parole chiave sono penalizzati da Google e dagli assistenti AI. Per il resto usa sinonimi e varianti.
 - Almeno 4 H2 distinte
-- 1 H2 "Domande frequenti" con 4-5 Q&A in <p><strong>...</strong></p>
 ${externalLinksRule}
 ${internalLinksRule}
 - CTA finale con riferimento a Nove C Ingegneria ESCo certificata e link alla pagina servizio
@@ -886,10 +914,20 @@ const TOOL_ARTICOLO = {
       estratto: { type: "string", description: "Estratto 120-160 caratteri" },
       h1: { type: "string", description: "Titolo H1" },
       content_html: { type: "string", description: "Corpo dell'articolo in HTML puro (solo tag p, h2, strong, em, ul, li, a)" },
+      in_breve: { type: "string", description: "Risposta diretta alla domanda principale del lettore in 2-3 frasi (max 60 parole), con la focus keyword esatta e un numero concreto se disponibile. Testo semplice, niente HTML." },
+      faq: {
+        type: "array",
+        description: "4-5 domande frequenti reali sul tema, con risposta breve (max 60 parole). Testo semplice, niente HTML.",
+        items: {
+          type: "object",
+          properties: { domanda: { type: "string" }, risposta: { type: "string" } },
+          required: ["domanda", "risposta"]
+        }
+      },
       cta_whatsapp: { type: "string", description: "Frase di aggancio (max 18 parole) che invita a scrivere a Nove C su WhatsApp, legata al problema concreto di QUESTO articolo e rivolta al lettore. Es: 'Vuoi sapere quanto incentivo spetta al tuo condominio?'. Niente link, solo il testo." },
       brief_immagine: { type: "string", description: "Scena per l'immagine in evidenza (1-2 frasi). Soggetto = il tema concreto dell'articolo (piscina, edificio, interno casa, tetto fotovoltaico, prodotto), orientato all'emozione/beneficio. NIENTE tecnico/installatore salvo articoli su installazione/cantiere. NON descrivere lo stile fotografico." }
     },
-    required: ["titolo_seo", "focus_keyword", "meta_description", "slug", "estratto", "h1", "content_html", "cta_whatsapp", "brief_immagine"]
+    required: ["titolo_seo", "focus_keyword", "meta_description", "slug", "estratto", "h1", "in_breve", "content_html", "faq", "cta_whatsapp", "brief_immagine"]
   }
 };
 
@@ -962,9 +1000,12 @@ function buildSeoTitle(titoloSeo, focusKw) {
     t = t ? `${capFirst(fk)}: ${t}` : capFirst(fk);
   }
   if (!hasPowerWord(t)) {
-    t = `${t} - Guida ${capFirst(DEFAULT_POWER_WORD)}`;
+    // Se c'e' gia' "Guida <aggettivo>" (es. "Guida Definitiva", non in lista
+    // Rank Math) si sostituisce l'aggettivo: niente "Guida X - Guida Essenziale".
+    const g = t.replace(/\b(guida)\s+\p{L}+/iu, (m, w) => `${w} ${capFirst(DEFAULT_POWER_WORD)}`);
+    t = g !== t ? g : `${t} - Guida ${capFirst(DEFAULT_POWER_WORD)}`;
   }
-  return t;
+  return capFirst(t);
 }
 // Meta description con focus keyword garantita (150-160 char).
 function ensureKwInMeta(meta, focusKw) {
@@ -989,6 +1030,23 @@ function parseArticle(message, related = []) {
   let html = (parsed.content_html || "").trim();
   html = html.replace(/<h1[^>]*>[\s\S]*?<\/h1>/gi, "");
   html = html.replace(/<\/?(div|span|br|img|script|style|iframe|form)[^>]*>/gi, "");
+
+  // Risposta subito: il box "In breve" apre l'articolo (Google e assistenti
+  // AI prendono la risposta dalle prime righe).
+  const inBreve = escHtml(parsed.in_breve);
+  if (inBreve) html = `<p><strong>In breve:</strong> ${inBreve}</p>` + html;
+  // Domande frequenti dal campo strutturato: impaginate qui (H3 = domanda) e
+  // passate al plugin, che le marca come FAQPage per i motori.
+  const faq = (Array.isArray(parsed.faq) ? parsed.faq : [])
+    .map((f) => ({ domanda: escHtml(f && f.domanda), risposta: escHtml(f && f.risposta) }))
+    .filter((f) => f.domanda && f.risposta)
+    .slice(0, 6);
+  if (faq.length) {
+    const faqHtml = `<h2>Domande frequenti</h2>` + faq.map((f) => `<h3>${f.domanda}</h3><p>${f.risposta}</p>`).join("");
+    const h2s = [...html.matchAll(/<h2[\s>]/gi)];
+    const at = h2s.length >= 3 ? h2s[h2s.length - 1].index : html.length; // prima della conclusione
+    html = html.slice(0, at) + faqHtml + html.slice(at);
+  }
 
   // SEO diagnostics
   const plainText = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -1053,6 +1111,15 @@ function parseArticle(message, related = []) {
     ctaWhatsapp = true;
   }
 
+  // Fonti + autore + data in fondo (affidabilita' per Google e per le AI):
+  // solo i link esterni verificati da verificaLinkEsterni().
+  const fontiUsate = Array.isArray(parsed._fonti) ? parsed._fonti : [];
+  html += `<p><strong>Fonti</strong></p>`;
+  if (fontiUsate.length) {
+    html += `<ul>${fontiUsate.map((f) => `<li><a href="${f.url}" target="_blank" rel="noopener">${escHtml(f.titolo)}</a></li>`).join("")}</ul>`;
+  }
+  html += `<p><em>A cura del team tecnico di Nove C Ingegneria, ESCo certificata UNI CEI 11352. Regole sugli incentivi: D.M. 7 agosto 2025 e Regole Applicative GSE. Aggiornato al ${dataIt()}.</em></p>`;
+
   // Garanzie SEO (Rank Math): titolo SEO keyword-led + power word, FK nella meta.
   const seoTitle = buildSeoTitle(parsed.titolo_seo, focusKw);
   const metaDescription = ensureKwInMeta(parsed.meta_description, focusKw);
@@ -1070,14 +1137,16 @@ function parseArticle(message, related = []) {
     estratto: parsed.estratto || metaDescription,
     html,
     cta_html: ctaHtml,
+    faq,
     brief_immagine: (parsed.brief_immagine || "").trim(),
     diagnostics: {
       wordCount, h2Count, kwCount, kwInFirst, kwInH2, kwDensity, extLinks, intLinks,
       relatedAvailable: related.length, relatedUsed,
-      slugLen: slug.length, maxParaWords, ctaWhatsapp,
+      slugLen: slug.length, maxParaWords, ctaWhatsapp, inBreve: !!inBreve, faqCount: faq.length,
       powerWordInTitle: hasPowerWord(seoTitle),
       warnings: [
-        wordCount < 1500 ? "Word count basso: " + wordCount : null,
+        wordCount < 900 ? "Word count basso: " + wordCount : null,
+        wordCount > 1700 ? "Testo lungo: " + wordCount + " parole" : null,
         h2Count < 4 ? "H2 insufficienti: " + h2Count : null,
         !kwInFirst ? "FK assente nei primi 200 char" : null,
         (parseFloat(kwDensity) < 0.5 || parseFloat(kwDensity) > 2.5) ? "Densita: " + kwDensity + "%" : null,
@@ -1109,7 +1178,9 @@ function verifyArticle(article) {
     ["Focus keyword nei primi 200 caratteri", d.kwInFirst],
     ["Focus keyword in almeno un H2", d.kwInH2],
     ["Densita' focus keyword 0.5-2.5%", parseFloat(d.kwDensity) >= 0.5 && parseFloat(d.kwDensity) <= 2.5],
-    ["Lunghezza articolo >= 1500 parole", d.wordCount >= 1500],
+    ["Risposta in apertura (box In breve)", d.inBreve],
+    [`Lunghezza 900-1700 parole (${d.wordCount})`, d.wordCount >= 900 && d.wordCount <= 1700],
+    [`Domande frequenti strutturate (${d.faqCount}, min 4)`, d.faqCount >= 4],
     ["Almeno 4 H2", d.h2Count >= 4],
     ["Slug <= 60 caratteri", d.slugLen <= 60],
     ["Almeno 2 link esterni a fonti autorevoli", d.extLinks >= 2],
@@ -1347,13 +1418,16 @@ async function main() {
   console.log(`Fonti esterne ammesse trovate: ${fonti.length}`);
   for (const f of fonti) console.log(`  - ${f.titolo} -> ${f.url}`);
 
+  ctx.regole = schedaRegole();
+  console.log(`Scheda regole incentivi: ${ctx.regole ? "ok" : "MANCANTE (regole-incentivi.md)"}`);
   const message = await callClaude(buildPrompt(ctx, braveResults, related, fonti));
   console.log("Claude: articolo generato");
 
   const inp = toolInput(message, TOOL_ARTICOLO.name);
   const link = await verificaLinkEsterni(inp.content_html || "", fonti, domini);
   inp.content_html = link.html;
-  console.log(`Link esterni tenuti: ${link.tenuti.length}${link.tenuti.length ? " -> " + link.tenuti.join(", ") : ""}`);
+  inp._fonti = link.tenuti;
+  console.log(`Link esterni tenuti: ${link.tenuti.length}${link.tenuti.length ? " -> " + link.tenuti.map((t) => t.url).join(", ") : ""}`);
   if (link.tolti.length) console.log(`Link esterni tolti (resta il testo): ${link.tolti.join(", ")}`);
 
   const article = parseArticle(message, related);
@@ -1389,6 +1463,7 @@ async function main() {
     slug: article.slug,
     contenuto_html: article.html,
     cta_html: article.cta_html,
+    faq: article.faq,
     estratto: article.estratto,
     riassunto: article.meta_description,
     seo: {
