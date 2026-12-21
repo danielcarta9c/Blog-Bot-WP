@@ -723,6 +723,7 @@ Requisiti SEO TASSATIVI:
 - LINK ESTERNI OBBLIGATORI: inserisci almeno 2 link esterni dofollow a fonti istituzionali autorevoli. Usa <a href="URL">testo ancora</a> (SENZA rel="nofollow"). Fonti consigliate: https://www.gse.it (Portale GSE Conto Termico), https://www.mase.gov.it (Ministero Ambiente), https://www.gazzettaufficiale.it (Gazzetta Ufficiale per D.M.). Esempio: <a href="https://www.gse.it/servizi-per-te/conto-termico">portale Conto Termico del GSE</a>
 ${internalLinksRule}
 - CTA finale con riferimento a Nove C Ingegneria ESCo certificata e link alla pagina servizio
+- WHATSAPP: NON scrivere tu inviti a scrivere su WhatsApp nel testo (ne' in grassetto ne' come link): i link WhatsApp cliccabili li aggiunge il sistema, a meta' articolo e in chiusura. Per il contatto nel testo usa il link alla pagina servizio.
 - Cita le fonti normative PERTINENTI all'argomento: per pompe di calore/termico il D.M. 7 agosto 2025 (Conto Termico 3.0) e lo stato del Portaltermico GSE; per fotovoltaico/autoconsumo/CER i provvedimenti GSE pertinenti. Non forzare riferimenti non attinenti al tema.
 - NON citare anni precedenti all'anno corrente come "attuali"
 - ANNO NEI TITOLI E NELLO SLUG: NON aggiungere l'anno corrente al titolo, al titolo SEO, alla meta description o allo slug, A MENO CHE l'anno non sia gia' nel Titolo H1 proposto qui sopra. Essere aggiornati vale per i CONTENUTI (normativa, cifre, riferimenti), non per l'etichetta dell'anno: "Guida ${ctx.year}" ripetuto su ogni articolo del blog e' un pattern da evitare.
@@ -832,6 +833,16 @@ function hasPowerWord(s) {
     return new RegExp(`(^|[^\\p{L}])${esc}([^\\p{L}]|$)`, "iu").test(l);
   });
 }
+// Rende cliccabile ogni <strong> che nomina WhatsApp e non sta gia' dentro
+// un link: Claude a volte chiude con "<strong>Scrivici su WhatsApp</strong>"
+// come testo puro, che sul sito sembra un link ma non lo e'.
+function linkifyWhatsappMentions(html, aWa) {
+  return html.replace(/<strong>([^<]*whats\s?app[^<]*)<\/strong>/gi, (m, txt, off) => {
+    const before = html.slice(0, off);
+    const aperto = before.lastIndexOf("<a ") > before.lastIndexOf("</a>");
+    return aperto ? m : `${aWa}<strong>${txt}</strong></a>`;
+  });
+}
 function capFirst(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
@@ -911,18 +922,29 @@ function parseArticle(message, related = []) {
   let ctaHtml = '<a href="https://nove-c.com/soluzioni/conto-termico-3-0-incentivi-fino-al-65-senza-anticipo/" style="font-weight:bold;">Contatta Nove C per una verifica di ammissibilita gratuita e scopri quanto puoi risparmiare con il Conto Termico 3.0</a>';
 
   // CTA WhatsApp (lead): a meta' articolo, prima del terzo H2, una frase di
-  // aggancio sul tema + link wa.me con messaggio precompilato; e anche nella
-  // CTA finale. Solo se il numero e' impostato in topics.json -> contatti.
+  // aggancio sul tema TUTTA cliccabile (link wa.me con messaggio precompilato);
+  // e una chiusura cliccabile in fondo al corpo, perche' il template del sito
+  // (single-blog-nuovo.php) NON mostra il campo ACF della CTA: quel link non
+  // si vedeva. Rete di sicurezza: se Claude ha scritto comunque un "WhatsApp"
+  // in grassetto senza link (bug visto dal PM, dic 2026), lo rende cliccabile.
+  // Solo se il numero e' impostato in topics.json -> contatti.
   // Inserita DOPO la diagnostica: le metriche SEO restano quelle del testo.
   const wa = whatsappLink(capFirst((parsed.h1 || "").trim()));
   let ctaWhatsapp = false;
   if (wa) {
+    const aWa = `<a href="${wa}" target="_blank" rel="nofollow noopener">`;
+    html = linkifyWhatsappMentions(html, aWa);
     const gancio = (parsed.cta_whatsapp || "Hai un dubbio sul tuo caso?").replace(/<[^>]+>/g, "").trim();
-    const box = `<p><strong>${gancio}</strong> <a href="${wa}" target="_blank" rel="nofollow noopener">Scrivici su WhatsApp</a>: ti risponde un tecnico di Nove C.</p>`;
+    const box = `<p>${aWa}<strong>${gancio} Scrivici su WhatsApp</strong></a>: ti risponde un tecnico di Nove C.</p>`;
     const h2 = [...html.matchAll(/<h2[\s>]/gi)];
     const at = h2.length >= 3 ? h2[2].index : (h2.length ? h2[h2.length - 1].index : html.length);
     html = html.slice(0, at) + box + html.slice(at);
-    ctaHtml += `<br><a href="${wa}" target="_blank" rel="nofollow noopener">Oppure scrivici subito su WhatsApp</a>`;
+    // Chiusura: solo se l'ultima sezione non ha gia' un link WhatsApp.
+    const lastH2 = [...html.matchAll(/<h2[\s>]/gi)].pop();
+    if (!html.slice(lastH2 ? lastH2.index : 0).includes("https://wa.me/")) {
+      html += `<p>${aWa}<strong>Scrivici su WhatsApp</strong></a>: un tecnico di Nove C guarda il tuo caso e ti risponde, senza impegno.</p>`;
+    }
+    ctaHtml += `<br>${aWa}Oppure scrivici subito su WhatsApp</a>`;
     ctaWhatsapp = true;
   }
 
