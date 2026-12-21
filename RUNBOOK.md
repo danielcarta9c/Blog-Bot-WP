@@ -14,6 +14,12 @@ Installazione (da computer, admin WordPress):
 3. Apri **Strumenti → Blog Bot** e premi **Controlla adesso**: deve dire
    "Nessun articolo nuovo in coda" (o importarne uno se c'è).
 
+Aggiornamento a una versione nuova (es. 1.1.0): stessa procedura; WordPress
+chiede se **sostituire il plugin attuale con quello caricato** → conferma.
+Dalla 1.1.0 il plugin fa anche: tag `<title>` sugli articoli del blog (il
+template non lo stampava), domande frequenti marcate per Google (FAQPage) e
+l'indice per gli assistenti AI su **nove-c.com/llms.txt**.
+
 Cosa garantisce il plugin: post sempre **programmato** (mai pubblicato
 subito), almeno **2 ore** tra l'import e l'uscita (se arriva tardi slitta alle
 10 del giorno dopo), **mai lo stesso articolo due volte** (anche se lo

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Nove C Blog Bot
  * Description: Importa gli articoli generati dal bot del blog (repo GitHub danielcarta9c/Blog-Bot-WP) come articoli PROGRAMMATI. E' il sito che va a prenderli, ogni ora: nessuna chiamata in ingresso, quindi l'anti-bot dell'hosting non li blocca piu'.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Author: Nove C Ingegneria
  * Requires PHP: 7.4
  */
@@ -254,6 +254,7 @@ function ncbb_importa($a, $dopo) {
 			'rank_math_title'         => sanitize_text_field($seo['titolo'] ?? ''),
 			'rank_math_description'   => sanitize_text_field($seo['descrizione'] ?? ''),
 			'_ncbb_id'                => sanitize_key($a['id'] ?? ''),
+			'_ncbb_faq'               => wp_json_encode(ncbb_faq_pulite($a['faq'] ?? array())),
 		),
 	)), true);
 	if (is_wp_error($post_id)) {
@@ -290,6 +291,99 @@ function ncbb_importa($a, $dopo) {
 
 	return array('post_id' => (int) $post_id, 'uscita' => $uscita, 'immagine' => (bool) $immagine, 'bozza' => $bozza);
 }
+
+// Domande frequenti del bot: solo testo, max 6.
+function ncbb_faq_pulite($faq) {
+	$out = array();
+	foreach ((array) $faq as $f) {
+		if (!is_array($f)) {
+			continue;
+		}
+		$d = sanitize_text_field($f['domanda'] ?? '');
+		$r = sanitize_text_field($f['risposta'] ?? '');
+		if ($d !== '' && $r !== '') {
+			$out[] = array('domanda' => $d, 'risposta' => $r);
+		}
+	}
+	return array_slice($out, 0, 6);
+}
+
+// ---------------------------------------------------------------------------
+// Ricerca su Google e sugli assistenti AI (dic 2026).
+// ---------------------------------------------------------------------------
+
+// 1) Tag <title> sugli articoli del blog. Il template single-blog-nuovo.php
+// non lo stampa (verificato sulla pagina live: nessun <title> nell'head), quindi
+// il titolo SEO di Rank Math non arrivava a Google. Lo stampiamo noi SOLO se il
+// tema non dichiara il supporto title-tag (in quel caso lo fa gia' WordPress) e
+// solo sugli articoli con quel template: nessun doppione sulle altre pagine.
+add_action('wp_head', function () {
+	if (!is_singular('post') || current_theme_supports('title-tag')) {
+		return;
+	}
+	if (get_page_template_slug(get_queried_object_id()) !== NCBB_TEMPLATE) {
+		return;
+	}
+	echo '<title>' . esc_html(wp_get_document_title()) . '</title>' . "\n";
+}, 1);
+
+// 2) Domande frequenti marcate per i motori (FAQPage), dagli articoli del bot.
+add_action('wp_head', function () {
+	if (!is_singular('post')) {
+		return;
+	}
+	$faq = json_decode((string) get_post_meta(get_queried_object_id(), '_ncbb_faq', true), true);
+	if (empty($faq) || !is_array($faq)) {
+		return;
+	}
+	$voci = array();
+	foreach ($faq as $f) {
+		if (!empty($f['domanda']) && !empty($f['risposta'])) {
+			$voci[] = array(
+				'@type'          => 'Question',
+				'name'           => $f['domanda'],
+				'acceptedAnswer' => array('@type' => 'Answer', 'text' => $f['risposta']),
+			);
+		}
+	}
+	if ($voci) {
+		$dati = array('@context' => 'https://schema.org', '@type' => 'FAQPage', 'mainEntity' => $voci);
+		echo '<script type="application/ld+json">' . wp_json_encode($dati, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . '</script>' . "\n";
+	}
+}, 20);
+
+// 3) /llms.txt: indice del sito per gli assistenti AI (ChatGPT, Perplexity...),
+// generato al volo: pagine principali + articoli del blog con il riassunto.
+// Se un giorno si mette un file llms.txt vero sul server, vince quello.
+add_action('init', function () {
+	$percorso = wp_parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+	if ($percorso !== '/llms.txt') {
+		return;
+	}
+	$righe = array();
+	$righe[] = '# ' . get_bloginfo('name');
+	$righe[] = '';
+	$righe[] = '> Nove C Ingegneria: ESCo certificata UNI CEI 11352 con sedi a Roma e Milano. Efficienza energetica e incentivi per case, ville e condomini: pompe di calore, Conto Termico 3.0 con sconto in fattura, fotovoltaico, comunita\' energetiche.';
+	$righe[] = '';
+	$righe[] = '## Pagine principali';
+	$righe[] = '- [Home](' . home_url('/') . ')';
+	foreach (array('conto-termico' => 'Conto Termico 3.0 con sconto in fattura', 'casi-studio' => 'Casi studio', 'chi-siamo' => 'Chi siamo', 'approfondimenti' => 'Tutti gli articoli', 'contatti' => 'Contatti') as $slug => $nome) {
+		$pagina = get_page_by_path($slug);
+		if ($pagina && $pagina->post_status === 'publish') {
+			$righe[] = '- [' . $nome . '](' . get_permalink($pagina) . ')';
+		}
+	}
+	$righe[] = '';
+	$righe[] = '## Articoli';
+	$articoli = get_posts(array('post_type' => 'post', 'post_status' => 'publish', 'category' => NCBB_CATEGORY, 'numberposts' => 100, 'orderby' => 'date', 'order' => 'DESC'));
+	foreach ($articoli as $art) {
+		$riassunto = trim(wp_strip_all_tags(get_the_excerpt($art)));
+		$righe[] = '- [' . wp_strip_all_tags(get_the_title($art)) . '](' . get_permalink($art) . ')' . ($riassunto !== '' ? ': ' . $riassunto : '');
+	}
+	header('Content-Type: text/plain; charset=utf-8');
+	echo implode("\n", $righe) . "\n";
+	exit;
+}, 0);
 
 // Chiave ACF del campo (per nome) tra i gruppi di campi che valgono per questo
 // post: piu' sicuro del solo nome su un post appena creato.
